@@ -1,0 +1,9 @@
+events:
+  purchase:
+    required:
+      amount: number
+      currency: string
+  signup:
+    required:
+      user_id: string
+      email: string

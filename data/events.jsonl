@@ -1,0 +1,10 @@
+{"event": "purchase", "properties": {"amount": 19.99, "currency": "USD"}}
+{"event": "purchase", "properties": {"currency": "THB"}}
+{"event": "purchase", "properties": {"amount": "50", "currency": "USD"}}
+{"event": "signup", "properties": {"user_id": "user_1", "email": "redacted"}}
+{"event": "signup", "properties": {"user_id": "user_2"}}
+{"event": "page_view", "properties": {"path": "/pricing"}}
+{"event": "signup", "properties": {"user_id": "user_3", "email": "ada@example.com"}}
+{"event": "purchase", "properties": {"amount": 100, "currency": "EUR"}}
+{"event": "signup", "properties": {"user_id": "user_4", "email": "redacted"}}
+{"event": "purchase", "properties": {"amount": 8, "currency": "USD"}}

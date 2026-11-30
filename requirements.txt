@@ -1,0 +1,5 @@
+pandas
+duckdb
+pyyaml
+jinja2
+pytest
