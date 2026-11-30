@@ -42,3 +42,35 @@ def test_detects_exactly_five_planted_bugs(tmp_path):
             assert property_name in visible
     for finding in result["findings"]:
         assert finding["summary"] in visible
+
+
+def test_funnel_breaks_when_a_user_skips_a_step(tmp_path):
+    events_path = tmp_path / "events.jsonl"
+    events_path.write_text(
+        "\n".join(
+            [
+                '{"event": "checkout_started", "properties": {"user_id": "skip_cart"}}',
+                '{"event": "purchase", "properties": {"user_id": "skip_checkout", "amount": 20, "currency": "USD"}}',
+                '{"event": "add_to_cart", "properties": {"user_id": "complete"}}',
+                '{"event": "checkout_started", "properties": {"user_id": "complete"}}',
+                '{"event": "purchase", "properties": {"user_id": "complete", "amount": 9, "currency": "USD"}}',
+            ]
+        )
+        + "\n"
+    )
+
+    result = score(
+        ROOT / "data" / "dictionary.yaml",
+        events_path,
+        tmp_path / "report.html",
+    )
+    found = {
+        (finding["break_type"], finding["event_name"], finding["property_name"])
+        for finding in result["findings"]
+    }
+
+    assert found == {
+        ("Funnel Break", "checkout_started", "add_to_cart"),
+        ("Funnel Break", "purchase", "checkout_started"),
+    }
+    assert result["health_score"] == 80

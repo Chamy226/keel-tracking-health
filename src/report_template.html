@@ -151,6 +151,24 @@
       margin: 8px 16px 16px;
       color: var(--muted);
     }
+    .executive {
+      margin-bottom: 16px;
+      padding: 22px 24px;
+      background: #F4F8FF;
+      border: 1px solid #D6E6FF;
+    }
+    .executive h2 {
+      margin: 0 0 8px;
+      color: #0A84FF;
+      font-size: 13px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+    .executive p {
+      margin: 0;
+      white-space: pre-wrap;
+      line-height: 1.55;
+    }
     @media (max-width: 640px) {
       main { padding: 20px 14px 36px; }
       header { align-items: flex-start; flex-direction: column; gap: 4px; }
@@ -171,9 +189,14 @@
     "missing_property": "Missing Property",
     "type_mismatch": "Type Mismatch",
     "pii": "PII Leak",
-    "unknown_event": "Unknown Event"
+    "unknown_event": "Unknown Event",
+    "Funnel Break": "Funnel Break"
   } %}
   <main>
+    <section class="card executive">
+      <h2>Executive Summary</h2>
+      <p>{{ executive_summary }}</p>
+    </section>
     <header>
       <p class="logo">Keel</p>
       <p class="report-name">Tracking Health Report</p>

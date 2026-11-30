@@ -10,6 +10,8 @@ import pandas as pd
 import yaml
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from src.ai_summary import generate_summary
+
 ROOT = Path(__file__).resolve().parents[1]
 POINTS_PER_BREAK = 10
 
@@ -92,6 +94,49 @@ SELECT * FROM pii_hits
 ORDER BY event_id, break_type, property_name
 """
 
+FUNNEL_SQL = """
+WITH step_events AS (
+    SELECT
+        b.event_id,
+        b.event_name,
+        f.step_index,
+        json_extract_string(b.properties_json, '$.user_id') AS user_id
+    FROM bronze_events b
+    JOIN funnel_steps f ON b.event_name = f.event_name
+    WHERE json_extract_string(b.properties_json, '$.user_id') IS NOT NULL
+      AND length(trim(json_extract_string(b.properties_json, '$.user_id'))) > 0
+),
+first_hit AS (
+    SELECT
+        user_id,
+        step_index,
+        event_name,
+        MIN(event_id) AS event_id
+    FROM step_events
+    GROUP BY user_id, step_index, event_name
+),
+with_previous AS (
+    SELECT
+        user_id,
+        step_index,
+        event_name,
+        event_id,
+        LAG(step_index) OVER (PARTITION BY user_id ORDER BY step_index) AS previous_step_seen
+    FROM first_hit
+)
+SELECT
+    w.event_id,
+    w.event_name,
+    'Funnel Break' AS break_type,
+    prev.event_name AS property_name,
+    'user ' || w.user_id || ' reached ' || w.event_name || ' without ' || prev.event_name AS detail
+FROM with_previous w
+JOIN funnel_steps prev ON prev.step_index = w.step_index - 1
+WHERE w.step_index > 1
+  AND (w.previous_step_seen IS NULL OR w.previous_step_seen <> w.step_index - 1)
+ORDER BY w.event_id
+"""
+
 
 def load_dictionary(dictionary_path: Path) -> pd.DataFrame:
     document = yaml.safe_load(Path(dictionary_path).read_text())
@@ -106,6 +151,16 @@ def load_dictionary(dictionary_path: Path) -> pd.DataFrame:
                 }
             )
     return pd.DataFrame(rows)
+
+
+def load_funnel(dictionary_path: Path) -> pd.DataFrame:
+    document = yaml.safe_load(Path(dictionary_path).read_text())
+    steps = (document.get("funnel") or {}).get("steps") or []
+    rows = [
+        {"step_index": index, "event_name": name}
+        for index, name in enumerate(steps, start=1)
+    ]
+    return pd.DataFrame(rows, columns=["step_index", "event_name"])
 
 
 def _json_ready(value):
@@ -158,6 +213,11 @@ def describe(finding: dict) -> str:
         )
     if finding["break_type"] == "type_mismatch":
         return f"Line {event_id} {event_name}: '{property_name}' {finding['detail']}."
+    if finding["break_type"] == "Funnel Break":
+        return (
+            f"Line {event_id} {event_name}: funnel break, '{property_name}' never fired "
+            "for this user."
+        )
     return (
         f"Line {event_id} {event_name}: '{property_name}' looks like personal data "
         "(contains @)."
@@ -173,7 +233,13 @@ def score(dictionary_path: Path, events_path: Path, report_path: Path | None = N
     connection.register("dictionary_df", dictionary)
     connection.execute("CREATE VIEW bronze_events AS SELECT * FROM bronze_df")
     connection.execute("CREATE VIEW dictionary AS SELECT * FROM dictionary_df")
+    funnel = load_funnel(dictionary_path)
+    connection.register("funnel_steps_df", funnel)
+    connection.execute("CREATE VIEW funnel_steps AS SELECT * FROM funnel_steps_df")
     findings_frame = connection.execute(FINDINGS_SQL).fetchdf()
+    funnel_frame = connection.execute(FUNNEL_SQL).fetchdf()
+    if not funnel_frame.empty:
+        findings_frame = pd.concat([findings_frame, funnel_frame], ignore_index=True)
 
     findings = []
     for row in findings_frame.to_dict(orient="records"):
@@ -192,6 +258,7 @@ def score(dictionary_path: Path, events_path: Path, report_path: Path | None = N
         "health_score": health_score,
         "indicator": "green" if health_score == 100 else "red",
         "findings": findings,
+        "executive_summary": generate_summary(findings),
     }
 
     if report_path is not None:
@@ -210,6 +277,7 @@ def _write_report(result: dict, report_path: Path) -> None:
         health_score=result["health_score"],
         indicator=result["indicator"],
         findings=result["findings"],
+        executive_summary=result["executive_summary"],
     )
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(html)
