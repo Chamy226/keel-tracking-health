@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
 import duckdb
 import pandas as pd
 import streamlit as st
+import yaml
 
 ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
@@ -108,6 +110,37 @@ def _save_upload(uploaded, destination: Path) -> None:
     destination.write_bytes(uploaded.getvalue())
 
 
+def _dictionary_is_valid(dictionary_path: Path) -> bool:
+    try:
+        yaml.safe_load(dictionary_path.read_text())
+    except yaml.YAMLError:
+        st.error("Invalid YAML format. Please check your dictionary file.")
+        return False
+    return True
+
+
+def _events_are_valid(events_path: Path) -> bool:
+    event_count = 0
+    try:
+        lines = events_path.read_text().splitlines()
+    except UnicodeError:
+        st.error("Invalid JSON format in events file. Please check line 1.")
+        return False
+    for line_number, line in enumerate(lines, start=1):
+        if not line.strip():
+            continue
+        try:
+            json.loads(line)
+        except json.JSONDecodeError:
+            st.error(f"Invalid JSON format in events file. Please check line {line_number}.")
+            return False
+        event_count += 1
+    if event_count == 0:
+        st.warning("No events found in the uploaded file.")
+        return False
+    return True
+
+
 if run_demo:
     _show_report(DEMO_DICTIONARY, DEMO_EVENTS)
 elif dictionary_file is not None and events_file is not None:
@@ -116,7 +149,8 @@ elif dictionary_file is not None and events_file is not None:
     try:
         _save_upload(dictionary_file, dictionary_path)
         _save_upload(events_file, events_path)
-        _show_report(dictionary_path, events_path)
+        if _dictionary_is_valid(dictionary_path) and _events_are_valid(events_path):
+            _show_report(dictionary_path, events_path)
     finally:
         dictionary_path.unlink(missing_ok=True)
         events_path.unlink(missing_ok=True)

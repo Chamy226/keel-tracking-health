@@ -2,6 +2,12 @@
 
 Keel scores an analytics batch against an event dictionary. The local app reads a YAML dictionary and a JSONL file, then writes an HTML health report. A break costs 10 points. The planted demo scores 50.
 
+## Live Demo
+
+https://keel-tracking-health-vlj2ksuusvntzcsvust84p.streamlit.app
+
+Built with Streamlit, DuckDB, and Python. Deployable to Databricks.
+
 ```bash
 cd /Users/mac/Desktop/keel
 .venv/bin/pytest
