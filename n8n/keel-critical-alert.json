@@ -1,0 +1,136 @@
+{
+  "name": "Keel Critical Alert",
+  "nodes": [
+    {
+      "id": "b1",
+      "name": "Audit Finished",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "keel-audit-finished",
+        "responseMode": "onReceived",
+        "options": {}
+      }
+    },
+    {
+      "id": "b2",
+      "name": "Normalize Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        280,
+        0
+      ],
+      "parameters": {
+        "language": "javaScript",
+        "jsCode": "const raw = $input.first().json;\nconst body = raw.body && typeof raw.body === \"object\" ? raw.body : raw;\nconst findings = Array.isArray(body.findings) ? body.findings : [];\nconst healthScore = Number(body.health_score);\nconst piiDetected = findings.some((finding) => {\n  const kind = String(finding?.break_type || \"\").toLowerCase();\n  return kind === \"pii\" || kind === \"pii_detected\";\n});\nconst score = Number.isFinite(healthScore) ? healthScore : null;\nreturn [{\n  json: {\n    health_score: score,\n    pii_detected: piiDetected,\n    telegram_text: `\ud83d\udea8 CRITICAL: Health score dropped to ${score ?? \"unknown\"}. PII leak detected or severe schema break.`,\n  },\n}];\n"
+      }
+    },
+    {
+      "id": "b3",
+      "name": "Score Below 50 or PII",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        560,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "or",
+          "conditions": [
+            {
+              "id": "score-below-50",
+              "leftValue": "={{ $json.health_score }}",
+              "rightValue": 50,
+              "operator": {
+                "type": "number",
+                "operation": "lt"
+              }
+            },
+            {
+              "id": "pii-detected",
+              "leftValue": "={{ $json.pii_detected }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "b4",
+      "name": "Send Critical Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        860,
+        -80
+      ],
+      "parameters": {
+        "chatId": "={{$env.TELEGRAM_CHAT_ID}}",
+        "text": "={{$json.telegram_text}}",
+        "additionalFields": {}
+      }
+    }
+  ],
+  "connections": {
+    "Audit Finished": {
+      "main": [
+        [
+          {
+            "node": "Normalize Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Alert": {
+      "main": [
+        [
+          {
+            "node": "Score Below 50 or PII",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score Below 50 or PII": {
+      "main": [
+        [
+          {
+            "node": "Send Critical Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

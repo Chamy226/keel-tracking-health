@@ -1,0 +1,185 @@
+{
+  "name": "Keel Daily Health Digest",
+  "nodes": [
+    {
+      "id": "a1",
+      "name": "Daily 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a2",
+      "name": "Fetch Keel Audit",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{$env.KEEL_AUDIT_URL}}",
+        "options": {
+          "timeout": 20000
+        }
+      }
+    },
+    {
+      "id": "a3",
+      "name": "Sanitize Findings",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "language": "javaScript",
+        "jsCode": "const SAFE_FIELDS = [\"event_name\", \"break_type\", \"property_name\"];\nconst SENSITIVE_NAMES = new Set([\"email\", \"phone\", \"name\", \"user_id\"]);\n\nfunction scrub(value) {\n  if (typeof value !== \"string\") return null;\n  if (value.includes(\"@\")) return null;\n  return value;\n}\n\nfunction sanitizeFinding(finding) {\n  const safe = {};\n  for (const key of SAFE_FIELDS) safe[key] = scrub(finding?.[key]);\n  if (SENSITIVE_NAMES.has(String(safe.property_name || \"\").toLowerCase())) {\n    safe.property_name = \"identifier\";\n  }\n  return safe;\n}\n\nconst raw = $input.first().json;\nconst body = raw.body && typeof raw.body === \"object\" ? raw.body : raw;\nconst findings = Array.isArray(body.findings)\n  ? body.findings\n  : Array.isArray(body.gold_findings)\n    ? body.gold_findings\n    : [];\nconst sanitized = findings.map(sanitizeFinding);\nconst counts = {};\nfor (const finding of sanitized) {\n  const kind = finding.break_type || \"unknown\";\n  counts[kind] = (counts[kind] || 0) + 1;\n}\nconst healthScore = Number(body.health_score);\nconst promptPayload = {\n  health_score: Number.isFinite(healthScore) ? healthScore : null,\n  counts_by_type: counts,\n  findings: sanitized,\n};\n\nreturn [{\n  json: {\n    health_score: promptPayload.health_score,\n    counts_by_type: counts,\n    sanitized_findings: sanitized,\n    groq_body: {\n      model: $env.GROQ_MODEL || \"llama-3.3-70b-versatile\",\n      temperature: 0.2,\n      messages: [\n        {\n          role: \"system\",\n          content: \"Act as a Data Reliability Engineer. Summarize these tracking health findings into a brief, actionable plain-English report for a product manager. Highlight the top 2 issues to fix today.\",\n        },\n        { role: \"user\", content: JSON.stringify(promptPayload) },\n      ],\n    },\n  },\n}];\n"
+      }
+    },
+    {
+      "id": "a4",
+      "name": "Summarize with Groq",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.GROQ_BASE_URL || 'https://api.groq.com/openai/v1'}}/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{$env.GROQ_API_KEY}}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.groq_body) }}",
+        "options": {
+          "timeout": 30000
+        }
+      }
+    },
+    {
+      "id": "a5",
+      "name": "Format Digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        0
+      ],
+      "parameters": {
+        "language": "javaScript",
+        "jsCode": "const score = $(\"Sanitize Findings\").item.json.health_score;\nconst text = $input.first().json.choices?.[0]?.message?.content || \"No summary returned.\";\nreturn [{\n  json: {\n    health_score: score,\n    telegram_text: [\n      \"Keel daily tracking-health digest\",\n      `Health score: ${score}`,\n      \"\",\n      String(text).slice(0, 3500),\n    ].join(\"\\n\"),\n  },\n}];\n"
+      }
+    },
+    {
+      "id": "a6",
+      "name": "Send Telegram Digest",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1300,
+        0
+      ],
+      "parameters": {
+        "chatId": "={{$env.TELEGRAM_CHAT_ID}}",
+        "text": "={{$json.telegram_text}}",
+        "additionalFields": {}
+      }
+    }
+  ],
+  "connections": {
+    "Daily 08:00": {
+      "main": [
+        [
+          {
+            "node": "Fetch Keel Audit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Keel Audit": {
+      "main": [
+        [
+          {
+            "node": "Sanitize Findings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sanitize Findings": {
+      "main": [
+        [
+          {
+            "node": "Summarize with Groq",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summarize with Groq": {
+      "main": [
+        [
+          {
+            "node": "Format Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Digest": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

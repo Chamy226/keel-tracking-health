@@ -147,9 +147,30 @@
     .badge.type_mismatch { color: #9A3412; background: #FFEDD5; }
     .badge.pii { color: #6B21A8; background: #F3E8FF; }
     .badge.unknown_event { color: #3F3F46; background: #F4F4F5; }
+    .badge.unexpected_property { color: #854D0E; background: #FEF3C7; }
+    .badge.malformed_payload { color: #7F1D1D; background: #FEE2E2; }
     .empty {
       margin: 8px 16px 16px;
       color: var(--muted);
+    }
+    details.fix {
+      margin-top: 6px;
+    }
+    details.fix summary {
+      cursor: pointer;
+      color: #0A84FF;
+      font-size: 13px;
+      font-weight: 650;
+    }
+    details.fix pre {
+      margin: 8px 0 0;
+      padding: 10px 12px;
+      overflow-x: auto;
+      border-radius: 8px;
+      background: #0B0F19;
+      color: #E2E8F0;
+      font-size: 12px;
+      line-height: 1.45;
     }
     .executive {
       margin-bottom: 16px;
@@ -218,6 +239,7 @@
             <th>Event</th>
             <th>Type</th>
             <th>Detail</th>
+            <th>Fix</th>
           </tr>
         </thead>
         <tbody>
@@ -227,6 +249,12 @@
             <td>purchase</td>
             <td><span class="badge missing_property">Missing Property</span></td>
             <td>Line 2 purchase: missing required property &#39;amount&#39;.</td>
+            <td>
+              <details class="fix">
+                <summary>Show fix</summary>
+                <pre><code>// Upgrade to Pro to generate the exact code fix.</code></pre>
+              </details>
+            </td>
           </tr>
           
           <tr>
@@ -234,6 +262,12 @@
             <td>purchase</td>
             <td><span class="badge type_mismatch">Type Mismatch</span></td>
             <td>Line 3 purchase: &#39;amount&#39; expected number but got string.</td>
+            <td>
+              <details class="fix">
+                <summary>Show fix</summary>
+                <pre><code>// Upgrade to Pro to generate the exact code fix.</code></pre>
+              </details>
+            </td>
           </tr>
           
           <tr>
@@ -241,6 +275,12 @@
             <td>signup</td>
             <td><span class="badge missing_property">Missing Property</span></td>
             <td>Line 5 signup: missing required property &#39;email&#39;.</td>
+            <td>
+              <details class="fix">
+                <summary>Show fix</summary>
+                <pre><code>// Upgrade to Pro to generate the exact code fix.</code></pre>
+              </details>
+            </td>
           </tr>
           
           <tr>
@@ -248,13 +288,25 @@
             <td>page_view</td>
             <td><span class="badge unknown_event">Unknown Event</span></td>
             <td>Line 6: &#39;page_view&#39; is not in the dictionary.</td>
+            <td>
+              <details class="fix">
+                <summary>Show fix</summary>
+                <pre><code>// Upgrade to Pro to generate the exact code fix.</code></pre>
+              </details>
+            </td>
           </tr>
           
           <tr>
             <td>7</td>
             <td>signup</td>
             <td><span class="badge pii">PII Leak</span></td>
-            <td>Line 7 signup: &#39;email&#39; looks like personal data (contains @).</td>
+            <td>Line 7 signup: &#39;email&#39; contains an email address.</td>
+            <td>
+              <details class="fix">
+                <summary>Show fix</summary>
+                <pre><code>// Upgrade to Pro to generate the exact code fix.</code></pre>
+              </details>
+            </td>
           </tr>
           
         </tbody>

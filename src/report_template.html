@@ -147,9 +147,30 @@
     .badge.type_mismatch { color: #9A3412; background: #FFEDD5; }
     .badge.pii { color: #6B21A8; background: #F3E8FF; }
     .badge.unknown_event { color: #3F3F46; background: #F4F4F5; }
+    .badge.unexpected_property { color: #854D0E; background: #FEF3C7; }
+    .badge.malformed_payload { color: #7F1D1D; background: #FEE2E2; }
     .empty {
       margin: 8px 16px 16px;
       color: var(--muted);
+    }
+    details.fix {
+      margin-top: 6px;
+    }
+    details.fix summary {
+      cursor: pointer;
+      color: #0A84FF;
+      font-size: 13px;
+      font-weight: 650;
+    }
+    details.fix pre {
+      margin: 8px 0 0;
+      padding: 10px 12px;
+      overflow-x: auto;
+      border-radius: 8px;
+      background: #0B0F19;
+      color: #E2E8F0;
+      font-size: 12px;
+      line-height: 1.45;
     }
     .executive {
       margin-bottom: 16px;
@@ -190,6 +211,8 @@
     "type_mismatch": "Type Mismatch",
     "pii": "PII Leak",
     "unknown_event": "Unknown Event",
+    "unexpected_property": "Unexpected Property",
+    "malformed_payload": "Malformed Payload",
     "Funnel Break": "Funnel Break"
   } %}
   <main>
@@ -224,6 +247,7 @@
             <th>Event</th>
             <th>Type</th>
             <th>Detail</th>
+            <th>Fix</th>
           </tr>
         </thead>
         <tbody>
@@ -233,6 +257,12 @@
             <td>{{ finding.event_name }}</td>
             <td><span class="badge {{ finding.break_type }}">{{ badge_label.get(finding.break_type, finding.break_type) }}</span></td>
             <td>{{ finding.summary }}</td>
+            <td>
+              <details class="fix">
+                <summary>Show fix</summary>
+                <pre><code>{{ finding.fix_snippet }}</code></pre>
+              </details>
+            </td>
           </tr>
           {% endfor %}
         </tbody>

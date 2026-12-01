@@ -3,35 +3,22 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import duckdb
-import pandas as pd
 import yaml
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from src.ai_summary import generate_summary
+from src.ai_summary import _safe_finding, generate_fix_snippet, generate_summary
 
 ROOT = Path(__file__).resolve().parents[1]
 POINTS_PER_BREAK = 10
 
 FINDINGS_SQL = """
 WITH props AS (
-    SELECT
-        b.event_id,
-        b.event_name,
-        je.key AS property_name,
-        json_extract_string(je.value, '$') AS property_value,
-        CASE
-            WHEN json_type(je.value) IN (
-                'BIGINT', 'UBIGINT', 'HUGEINT', 'DOUBLE', 'FLOAT', 'INTEGER', 'DECIMAL'
-            ) THEN 'number'
-            WHEN json_type(je.value) = 'VARCHAR' THEN 'string'
-            WHEN json_type(je.value) = 'BOOLEAN' THEN 'boolean'
-            WHEN json_type(je.value) IS NULL OR json_type(je.value) = 'NULL' THEN 'null'
-            ELSE 'other'
-        END AS actual_type
-    FROM bronze_events b, json_each(CAST(b.properties_json AS JSON)) AS je
+    SELECT event_id, event_name, property_name, property_value, actual_type
+    FROM silver_properties
 ),
 unknown_events AS (
     SELECT
@@ -41,9 +28,10 @@ unknown_events AS (
         CAST(NULL AS VARCHAR) AS property_name,
         'event is not in the dictionary' AS detail
     FROM bronze_events b
-    WHERE b.event_name NOT IN (SELECT DISTINCT event_name FROM dictionary)
+    WHERE b.event_name IS NOT NULL
+      AND b.event_name NOT IN (SELECT DISTINCT event_name FROM dictionary)
 ),
-missing_properties AS (
+missing_required AS (
     SELECT
         b.event_id,
         b.event_name,
@@ -72,25 +60,63 @@ type_mismatches AS (
     WHERE p.actual_type != 'null'
       AND p.actual_type != d.expected_type
 ),
-pii_hits AS (
+unexpected_properties AS (
+    SELECT
+        p.event_id,
+        p.event_name,
+        'unexpected_property' AS break_type,
+        p.property_name,
+        'property is not in the dictionary' AS detail
+    FROM props p
+    LEFT JOIN dictionary d
+        ON p.event_name = d.event_name
+       AND p.property_name = d.property_name
+    WHERE p.event_name IN (SELECT DISTINCT event_name FROM dictionary)
+      AND d.property_name IS NULL
+),
+pii_detected AS (
     SELECT
         p.event_id,
         p.event_name,
         'pii' AS break_type,
         p.property_name,
-        'string field matches /@/' AS detail
+        CASE
+            WHEN regexp_matches(p.property_value, '[^@\\s]+@[^@\\s]+\\.[^@\\s]+')
+                THEN 'value looks like an email address'
+            ELSE 'value looks like a phone number'
+        END AS detail
     FROM props p
     WHERE p.actual_type = 'string'
       AND p.property_value IS NOT NULL
-      AND regexp_matches(p.property_value, '@')
+      AND (
+            regexp_matches(p.property_value, '[^@\\s]+@[^@\\s]+\\.[^@\\s]+')
+            OR (
+                lower(p.property_name) IN ('email', 'phone')
+                AND regexp_matches(p.property_value, '^\\+?[0-9][0-9 ().-]{6,}[0-9]$')
+            )
+      )
+),
+malformed_payload AS (
+    SELECT
+        b.event_id,
+        '' AS event_name,
+        'malformed_payload' AS break_type,
+        CAST(NULL AS VARCHAR) AS property_name,
+        COALESCE(b.properties_json, 'malformed payload') AS detail
+    FROM bronze_events b
+    WHERE b.event_name IS NULL
 )
 SELECT * FROM unknown_events
 UNION ALL
-SELECT * FROM missing_properties
+SELECT * FROM missing_required
 UNION ALL
 SELECT * FROM type_mismatches
 UNION ALL
-SELECT * FROM pii_hits
+SELECT * FROM unexpected_properties
+UNION ALL
+SELECT * FROM pii_detected
+UNION ALL
+SELECT * FROM malformed_payload
 ORDER BY event_id, break_type, property_name
 """
 
@@ -103,7 +129,8 @@ WITH step_events AS (
         json_extract_string(b.properties_json, '$.user_id') AS user_id
     FROM bronze_events b
     JOIN funnel_steps f ON b.event_name = f.event_name
-    WHERE json_extract_string(b.properties_json, '$.user_id') IS NOT NULL
+    WHERE b.event_name IS NOT NULL
+      AND json_extract_string(b.properties_json, '$.user_id') IS NOT NULL
       AND length(trim(json_extract_string(b.properties_json, '$.user_id'))) > 0
 ),
 first_hit AS (
@@ -129,7 +156,7 @@ SELECT
     w.event_name,
     'Funnel Break' AS break_type,
     prev.event_name AS property_name,
-    'user ' || w.user_id || ' reached ' || w.event_name || ' without ' || prev.event_name AS detail
+    'reached ' || w.event_name || ' without ' || prev.event_name AS detail
 FROM with_previous w
 JOIN funnel_steps prev ON prev.step_index = w.step_index - 1
 WHERE w.step_index > 1
@@ -138,66 +165,50 @@ ORDER BY w.event_id
 """
 
 
-def load_dictionary(dictionary_path: Path) -> pd.DataFrame:
+def load_dictionary(dictionary_path: Path) -> list[tuple[str, str, str]]:
     document = yaml.safe_load(Path(dictionary_path).read_text())
     rows = []
     for event_name, spec in document["events"].items():
         for property_name, expected_type in spec["required"].items():
-            rows.append(
-                {
-                    "event_name": event_name,
-                    "property_name": property_name,
-                    "expected_type": expected_type,
-                }
-            )
-    return pd.DataFrame(rows)
+            rows.append((event_name, property_name, expected_type))
+    return rows
 
 
-def load_funnel(dictionary_path: Path) -> pd.DataFrame:
+def load_funnel(dictionary_path: Path) -> list[tuple[int, str]]:
     document = yaml.safe_load(Path(dictionary_path).read_text())
     steps = (document.get("funnel") or {}).get("steps") or []
-    rows = [
-        {"step_index": index, "event_name": name}
-        for index, name in enumerate(steps, start=1)
-    ]
-    return pd.DataFrame(rows, columns=["step_index", "event_name"])
+    return [(index, name) for index, name in enumerate(steps, start=1)]
 
 
-def _json_ready(value):
-    if isinstance(value, dict):
-        return {key: _json_ready(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_json_ready(item) for item in value]
-    if hasattr(value, "item") and not isinstance(value, (str, bytes)):
+def load_events(events_path: Path) -> tuple[list[tuple[int, str, str]], list[tuple[int, str]]]:
+    """Parse JSONL one line at a time. Bad lines go to the dead list, not an exception."""
+    valid = []
+    dead = []
+    try:
+        lines = Path(events_path).read_text(encoding="utf-8").splitlines()
+    except UnicodeError as exc:
+        return valid, [(1, str(exc))]
+
+    for line_number, line in enumerate(lines, start=1):
+        if not line.strip():
+            continue
         try:
-            return _json_ready(value.item())
-        except (ValueError, AttributeError):
-            return value
-    return value
-
-
-def load_events(events_path: Path) -> pd.DataFrame:
-    raw = pd.read_json(events_path, lines=True)
-    properties = raw["properties"].map(
-        lambda value: json.dumps(_json_ready(value) if isinstance(value, dict) else {})
-    )
-    return pd.DataFrame(
-        {
-            "event_id": range(1, len(raw) + 1),
-            "event_name": raw["event"].astype(str),
-            "properties_json": properties,
-        }
-    )
+            payload = json.loads(line)
+            if not isinstance(payload, dict):
+                raise TypeError("payload is not a JSON object")
+            event_name = payload.get("event")
+            properties = payload.get("properties")
+            if not isinstance(event_name, str) or not isinstance(properties, dict):
+                raise ValueError("expected an event string and a properties object")
+            valid.append((line_number, event_name, json.dumps(properties)))
+        except (ValueError, TypeError) as exc:
+            dead.append((line_number, str(exc)))
+    return valid, dead
 
 
 def _blank_to_none(value):
-    if value is None:
+    if value is None or isinstance(value, float) and value != value:
         return None
-    try:
-        if pd.isna(value):
-            return None
-    except (TypeError, ValueError):
-        pass
     return value
 
 
@@ -213,33 +224,166 @@ def describe(finding: dict) -> str:
         )
     if finding["break_type"] == "type_mismatch":
         return f"Line {event_id} {event_name}: '{property_name}' {finding['detail']}."
-    if finding["break_type"] == "Funnel Break":
+    if finding["break_type"] == "unexpected_property":
         return (
-            f"Line {event_id} {event_name}: funnel break, '{property_name}' never fired "
-            "for this user."
+            f"Line {event_id} {event_name}: unexpected property '{property_name}'."
         )
-    return (
-        f"Line {event_id} {event_name}: '{property_name}' looks like personal data "
-        "(contains @)."
-    )
+    if finding["break_type"] == "Funnel Break":
+        return f"Line {event_id} {event_name}: reached {event_name} without {property_name}."
+    if finding["break_type"] == "malformed_payload":
+        return f"Line {event_id}: malformed payload."
+    if finding.get("detail") == "value looks like a phone number":
+        return f"Line {event_id} {event_name}: '{property_name}' contains a phone number."
+    return f"Line {event_id} {event_name}: '{property_name}' contains an email address."
 
 
-def score(dictionary_path: Path, events_path: Path, report_path: Path | None = None) -> dict:
-    dictionary = load_dictionary(dictionary_path)
-    bronze = load_events(events_path)
+def _resolve_inputs(dictionary_path: Path, events_path: Path | None) -> tuple[Path, Path]:
+    """A session directory holds dictionary.yaml and events.jsonl. A file path is the dictionary itself."""
+    dictionary_path = Path(dictionary_path)
+    if dictionary_path.is_dir():
+        return dictionary_path / "dictionary.yaml", dictionary_path / "events.jsonl"
+    if events_path is None:
+        raise TypeError("events_path is required when dictionary_path is a file")
+    return dictionary_path, Path(events_path)
+
+
+def score(
+    dictionary_path: Path,
+    events_path: Path | None = None,
+    report_path: Path | None = None,
+    tenant_id: str = "local",
+) -> dict:
+    dictionary_path, events_path = _resolve_inputs(dictionary_path, events_path)
+    dictionary_rows = load_dictionary(dictionary_path)
+    valid_rows, dead_rows = load_events(events_path)
+    tenant = str(tenant_id)
 
     connection = duckdb.connect()
-    connection.register("bronze_df", bronze)
-    connection.register("dictionary_df", dictionary)
-    connection.execute("CREATE VIEW bronze_events AS SELECT * FROM bronze_df")
-    connection.execute("CREATE VIEW dictionary AS SELECT * FROM dictionary_df")
-    funnel = load_funnel(dictionary_path)
-    connection.register("funnel_steps_df", funnel)
-    connection.execute("CREATE VIEW funnel_steps AS SELECT * FROM funnel_steps_df")
-    findings_frame = connection.execute(FINDINGS_SQL).fetchdf()
-    funnel_frame = connection.execute(FUNNEL_SQL).fetchdf()
-    if not funnel_frame.empty:
-        findings_frame = pd.concat([findings_frame, funnel_frame], ignore_index=True)
+    connection.execute(
+        """
+        CREATE TABLE dictionary (
+            event_name VARCHAR,
+            property_name VARCHAR,
+            expected_type VARCHAR
+        )
+        """
+    )
+    if dictionary_rows:
+        connection.executemany("INSERT INTO dictionary VALUES (?, ?, ?)", dictionary_rows)
+    connection.execute(
+        """
+        CREATE TABLE bronze_events (
+            tenant_id VARCHAR,
+            event_id BIGINT,
+            ingested_at TIMESTAMP,
+            occurred_at TIMESTAMP,
+            event_name VARCHAR,
+            properties_json VARCHAR
+        )
+        """
+    )
+    if valid_rows:
+        connection.executemany(
+            """
+            INSERT INTO bronze_events
+                (tenant_id, event_id, ingested_at, occurred_at, event_name, properties_json)
+            VALUES (
+                ?,
+                ?,
+                CURRENT_TIMESTAMP,
+                TRY_CAST(json_extract_string(?, '$.occurred_at') AS TIMESTAMP),
+                ?,
+                ?
+            )
+            """,
+            [
+                (tenant, event_id, properties_json, event_name, properties_json)
+                for event_id, event_name, properties_json in valid_rows
+            ],
+        )
+    if dead_rows:
+        connection.executemany(
+            """
+            INSERT INTO bronze_events
+                (tenant_id, event_id, ingested_at, occurred_at, event_name, properties_json)
+            VALUES (?, ?, CURRENT_TIMESTAMP, NULL, NULL, ?)
+            """,
+            [(tenant, event_id, reason) for event_id, reason in dead_rows],
+        )
+    connection.execute(
+        """
+        CREATE TABLE silver_properties AS
+        WITH exploded AS (
+            SELECT
+                b.tenant_id,
+                b.event_id,
+                b.event_name,
+                je.key AS property_name,
+                json_extract_string(je.value, '$') AS property_value,
+                json_type(je.value) AS json_kind,
+                TRY_CAST(json_extract_string(je.value, '$') AS TIMESTAMP) AS parsed_timestamp
+            FROM (
+                SELECT *
+                FROM bronze_events
+                WHERE event_name IS NOT NULL
+                  AND json_valid(properties_json)
+                  AND json_type(properties_json) = 'OBJECT'
+            ) b, json_each(CAST(b.properties_json AS JSON)) AS je
+        )
+        SELECT
+            e.tenant_id,
+            e.event_id,
+            e.event_name,
+            e.property_name,
+            e.property_value,
+            CASE
+                WHEN e.json_kind IN (
+                    'BIGINT', 'UBIGINT', 'HUGEINT', 'DOUBLE', 'FLOAT', 'INTEGER', 'DECIMAL'
+                ) THEN 'number'
+                WHEN e.json_kind = 'BOOLEAN' THEN 'boolean'
+                WHEN e.json_kind IS NULL OR e.json_kind = 'NULL' THEN 'null'
+                WHEN e.json_kind = 'VARCHAR'
+                     AND lower(d.expected_type) = 'timestamp'
+                     AND TRY_CAST(e.property_value AS TIMESTAMP) IS NOT NULL
+                    THEN 'timestamp'
+                WHEN e.json_kind = 'VARCHAR' THEN 'string'
+                ELSE 'other'
+            END AS actual_type
+        FROM exploded e
+        LEFT JOIN dictionary d
+            ON e.event_name = d.event_name
+           AND e.property_name = d.property_name
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE funnel_steps (
+            step_index INTEGER,
+            event_name VARCHAR
+        )
+        """
+    )
+    funnel_rows = load_funnel(dictionary_path)
+    if funnel_rows:
+        connection.executemany("INSERT INTO funnel_steps VALUES (?, ?)", funnel_rows)
+    connection.execute(f"CREATE TABLE gold_findings AS {FINDINGS_SQL}")
+    connection.execute(f"INSERT INTO gold_findings {FUNNEL_SQL}")
+    health_score = int(
+        connection.execute(
+            """
+            SELECT LEAST(100, GREATEST(0, 100 - COUNT(*) * ?))::INTEGER
+            FROM gold_findings
+            """,
+            [POINTS_PER_BREAK],
+        ).fetchone()[0]
+    )
+    findings_frame = connection.execute(
+        """
+        SELECT event_id, event_name, break_type, property_name, detail
+        FROM gold_findings
+        ORDER BY event_id, break_type, property_name
+        """
+    ).fetchdf()
 
     findings = []
     for row in findings_frame.to_dict(orient="records"):
@@ -251,20 +395,107 @@ def score(dictionary_path: Path, events_path: Path, report_path: Path | None = N
             "detail": row["detail"],
         }
         finding["summary"] = describe(finding)
+        finding["fix_snippet"] = ""
         findings.append(finding)
 
-    health_score = max(0, 100 - POINTS_PER_BREAK * len(findings))
+    _write_latest_audit(health_score, len(valid_rows) + len(dead_rows), findings)
+    executive_summary = generate_summary(findings)
+    for finding in findings:
+        finding["fix_snippet"] = generate_fix_snippet(finding)
+    findings_frame["property_name"] = [finding["property_name"] for finding in findings]
+    findings_frame["summary"] = [finding["summary"] for finding in findings]
+    findings_frame["fix_snippet"] = [finding["fix_snippet"] for finding in findings]
+    _persist_read_model(connection, health_score)
+    connection.close()
     result = {
         "health_score": health_score,
         "indicator": "green" if health_score == 100 else "red",
         "findings": findings,
-        "executive_summary": generate_summary(findings),
+        "gold_findings": findings_frame,
+        "executive_summary": executive_summary,
     }
 
     if report_path is not None:
         _write_report(result, Path(report_path))
 
     return result
+
+
+def _audit_output_dir() -> Path | None:
+    """Directory for latest_audit.json. OUTPUT_DIR wins, then the DuckDB directory."""
+    output_dir = os.environ.get("OUTPUT_DIR")
+    if output_dir:
+        return Path(output_dir)
+    raw_path = os.environ.get("KEEL_DUCKDB_PATH")
+    if raw_path:
+        return Path(raw_path).parent
+    return None
+
+
+def _public_finding(finding: dict) -> dict:
+    """Same allowlist as the model prompt. A value containing @ is dropped."""
+    safe = _safe_finding(finding)
+    for key, value in safe.items():
+        if isinstance(value, str) and "@" in value:
+            safe[key] = None
+    return safe
+
+
+def _write_latest_audit(health_score: int, total_events: int, findings: list) -> None:
+    """Overwrite latest_audit.json so a shared volume always has the newest audit."""
+    directory = _audit_output_dir()
+    if directory is None:
+        return
+    directory.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "health_score": int(health_score),
+        "total_events": int(total_events),
+        "findings": [_public_finding(finding) for finding in findings],
+    }
+    destination = directory / "latest_audit.json"
+    temporary = directory / ".latest_audit.json.tmp"
+    temporary.write_text(json.dumps(payload), encoding="utf-8")
+    os.replace(temporary, destination)
+
+
+def _persist_read_model(connection, health_score: int) -> None:
+    """Write the dictionary and finding counts for the MCP server.
+
+    The file has no property values, summaries, or raw lines.
+    """
+    raw_path = os.environ.get("KEEL_DUCKDB_PATH")
+    if not raw_path:
+        return
+    path = Path(raw_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    escaped = str(path).replace("'", "''")
+    try:
+        connection.execute(f"ATTACH '{escaped}' AS keel_read_model")
+        connection.execute(
+            """
+            CREATE OR REPLACE TABLE keel_read_model.dictionary AS
+            SELECT event_name, property_name, expected_type FROM dictionary
+            """
+        )
+        connection.execute(
+            """
+            CREATE OR REPLACE TABLE keel_read_model.gold_findings AS
+            SELECT break_type FROM gold_findings
+            """
+        )
+        connection.execute(
+            "CREATE OR REPLACE TABLE keel_read_model.audit_meta (health_score INTEGER)"
+        )
+        connection.execute(
+            "INSERT INTO keel_read_model.audit_meta VALUES (?)",
+            [health_score],
+        )
+        connection.execute("DETACH keel_read_model")
+    except Exception:
+        try:
+            connection.execute("DETACH keel_read_model")
+        except Exception:
+            pass
 
 
 def _write_report(result: dict, report_path: Path) -> None:
