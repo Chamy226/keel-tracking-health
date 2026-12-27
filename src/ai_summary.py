@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import logging
 from pathlib import Path
 
 import openai
@@ -11,16 +12,23 @@ import streamlit as st
 from dotenv import load_dotenv
 from streamlit.errors import StreamlitSecretNotFoundError
 
-FALLBACK = "Upgrade to Pro to unlock AI-driven insights."
-FIX_FALLBACK = "// Upgrade to Pro to generate the exact code fix."
+FALLBACK = "AI summary unavailable."
+FIX_FALLBACK = "// AI-generated fix unavailable."
 SAFE_FIELDS = ("event_name", "break_type", "property_name")
 SENSITIVE_PROPERTY_NAMES = {"email", "phone", "name", "user_id"}
 ROOT = Path(__file__).resolve().parents[1]
+_FIX_CACHE: dict[str, str] = {}
+logger = logging.getLogger(__name__)
 
 
 def _safe_finding(finding: dict) -> dict:
     """Fields that may leave the machine. Values, emails, and user ids stay behind."""
-    safe = {key: finding.get(key) for key in SAFE_FIELDS}
+    safe = {}
+    for key in SAFE_FIELDS:
+        value = finding.get(key)
+        if isinstance(value, str) and "@" in value:
+            value = None
+        safe[key] = value
     property_name = safe.get("property_name")
     if isinstance(property_name, str) and property_name.lower() in SENSITIVE_PROPERTY_NAMES:
         safe["property_name"] = "identifier"
@@ -102,7 +110,8 @@ def generate_summary(findings: list) -> str:
             timeout=20,
             api_key=read_api_key(),
         )
-    except Exception:
+    except Exception as exc:
+        logger.warning("OpenAI summary request failed; using fallback summary: %s", exc)
         return FALLBACK
 
     text = response.choices[0].message.content
@@ -111,13 +120,44 @@ def generate_summary(findings: list) -> str:
     return text.strip()
 
 
-def generate_fix_snippet(finding: dict) -> str:
-    """Return a short code fix for one finding, or the Pro placeholder."""
-    if not has_api_key():
-        return FIX_FALLBACK
+def _local_fix(event_name: str, break_type: str, property_name: str | None) -> str:
+    """A short on-machine snippet used when neither model answers."""
+    event = event_name or "event"
+    prop = property_name or "value"
+    if break_type == "type_mismatch":
+        return f"analytics.track('{event}', {{\n  {prop}: Number({prop})\n}});"
+    if break_type == "missing_property":
+        return f"analytics.track('{event}', {{\n  {prop}: {prop}\n}});"
+    if break_type == "pii":
+        return f"analytics.track('{event}', {{\n  {prop}: redact({prop})\n}});"
+    if break_type == "unexpected_property":
+        return (
+            f"const payload = {{ ...props }};\n"
+            f"delete payload.{prop};\n"
+            f"analytics.track('{event}', payload);"
+        )
+    if break_type == "unknown_event":
+        return f"// Add '{event}' to the dictionary, or drop the call.\nanalytics.track('{event}', props);"
+    if break_type == "funnel_break":
+        return f"if (hasCompleted('{prop}')) {{\n  analytics.track('{event}', props);\n}}"
+    if break_type == "malformed_payload":
+        return "const event = JSON.parse(line);\nanalytics.track(event.event, event.properties);"
+    return FIX_FALLBACK
 
-    safe_findings = [_safe_finding(f) for f in [finding]]
-    safe = safe_findings[0]
+
+def _strip_fence(text: str) -> str:
+    snippet = text.strip()
+    if snippet.startswith("```"):
+        lines = snippet.splitlines()[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        snippet = "\n".join(lines).strip()
+    return snippet
+
+
+def generate_fix_snippet(finding: dict) -> str:
+    """Return a 2-3 line fix. Ollama first, then OpenAI, then a local snippet."""
+    safe = _safe_finding(finding)
     prompt = (
         "You are a senior analytics engineer. Write a 3-5 line JavaScript or Python "
         "snippet that fixes this one tracking bug. Return only the code, with no "
@@ -130,24 +170,30 @@ def generate_fix_snippet(finding: dict) -> str:
         break_type=safe.get("break_type"),
         property_name=safe.get("property_name"),
     )
-    try:
-        response = openai.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[{"role": "system", "content": prompt}],
-            timeout=20,
-            api_key=read_api_key(),
+    cached = _FIX_CACHE.get(prompt)
+    if cached is not None:
+        return cached
+    local_summary = _summary_from_ollama(prompt)
+    if local_summary:
+        snippet = _strip_fence(local_summary) or _local_fix(
+            finding.get("event_name"), finding.get("break_type"), finding.get("property_name")
         )
-    except Exception:
-        return FIX_FALLBACK
-
-    text = response.choices[0].message.content
-    if not text or not text.strip():
-        return FIX_FALLBACK
-    snippet = text.strip()
-    if snippet.startswith("```"):
-        lines = snippet.splitlines()
-        lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        snippet = "\n".join(lines).strip() or FIX_FALLBACK
+    elif has_api_key():
+        try:
+            response = openai.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[{"role": "system", "content": prompt}],
+                timeout=20,
+                api_key=read_api_key(),
+            )
+            text = response.choices[0].message.content
+            snippet = _strip_fence(text) if text and text.strip() else FIX_FALLBACK
+        except Exception as exc:
+            logger.warning("OpenAI fix request failed; using fallback snippet: %s", exc)
+            snippet = FIX_FALLBACK
+    else:
+        snippet = _local_fix(
+            finding.get("event_name"), finding.get("break_type"), finding.get("property_name")
+        )
+    _FIX_CACHE[prompt] = snippet
     return snippet

@@ -37,7 +37,7 @@ BREAK_TYPES = {
         "badge_class": "malformed_payload",
         "tip": "Emit one JSON object per line with a string event name and properties object.",
     },
-    "Funnel Break": {
+    "funnel_break": {
         "label": "Funnel Break",
         "severity": "critical",
         "badge_class": "funnel",
@@ -52,7 +52,7 @@ BREAK_TYPES = {
     "duplicate_rows": {
         "label": "Duplicate Rows",
         "severity": "warning",
-        "badge_class": "type",
+        "badge_class": "duplicate",
         "tip": "Deduplicate rows at ingestion or verify that repeated records are intentional.",
     },
 }
@@ -74,3 +74,12 @@ POINTS_PER_BREAK = 10
 def health_score_from_findings(findings_count: int) -> int:
     """Canonical health math: 100 minus POINTS_PER_BREAK per finding, clamped to [0, 100]."""
     return max(0, min(100, 100 - findings_count * POINTS_PER_BREAK))
+
+
+def health_score_to_band(health_score: int) -> str:
+    """Map a health score to a color band: green (>=90), yellow (70-89), red (<70)."""
+    if health_score >= 90:
+        return "green"
+    if health_score >= 70:
+        return "yellow"
+    return "red"

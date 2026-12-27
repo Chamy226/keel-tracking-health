@@ -22,11 +22,9 @@ if str(ROOT) not in sys.path:
 from src.ingest import normalize_to_jsonl
 from src.profiler import profile_dataset
 from src.scorer import load_dictionary, score
-from src.taxonomy import BREAK_TYPES
+from src.taxonomy import BREAK_TYPES, health_score_to_band
 
 DATA_DIR = ROOT / "data"
-DEMO_DICTIONARY = DATA_DIR / "dictionary.yaml"
-DEMO_EVENTS = DATA_DIR / "events.jsonl"
 MASSIVE_DICTIONARY = DATA_DIR / "massive_dictionary.yaml"
 MASSIVE_EVENTS = DATA_DIR / "massive_events.jsonl"
 
@@ -125,9 +123,10 @@ def _plural(count: int, singular: str, plural: str) -> str:
 
 
 def _gauge_state(score: int) -> tuple[str, str, str]:
-    if score < 70:
+    band = health_score_to_band(score)
+    if band == "red":
         return "#EF4444", "Critical", "critical"
-    if score >= 90:
+    if band == "green":
         return "#10B981", "Healthy", "healthy"
     return "#2563EB", "Watch", "watch"
 

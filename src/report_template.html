@@ -149,6 +149,9 @@
     .badge.unknown_event { color: #3F3F46; background: #F4F4F5; }
     .badge.unexpected_property { color: #854D0E; background: #FEF3C7; }
     .badge.malformed_payload { color: #7F1D1D; background: #FEE2E2; }
+    .badge.funnel { color: #1E40AF; background: #DBEAFE; }
+    .badge.missing { color: #9A3412; background: #FFEDD5; }
+    .badge.duplicate { color: #854D0E; background: #FEF9C3; }
     .empty {
       margin: 8px 16px 16px;
       color: var(--muted);
@@ -205,16 +208,6 @@
   </style>
 </head>
 <body>
-  {% set band = "green" if health_score >= 90 else ("yellow" if health_score >= 70 else "red") %}
-  {% set badge_label = {
-    "missing_property": "Missing Property",
-    "type_mismatch": "Type Mismatch",
-    "pii": "PII Leak",
-    "unknown_event": "Unknown Event",
-    "unexpected_property": "Unexpected Property",
-    "malformed_payload": "Malformed Payload",
-    "Funnel Break": "Funnel Break"
-  } %}
   <main>
     <section class="card executive">
       <h2>Executive Summary</h2>
@@ -233,7 +226,7 @@
       </div>
       <div class="score-copy">
         <h1>Health Score</h1>
-        <p>{{ findings|length }} break{{ "s" if findings|length != 1 else "" }} in this batch. Each break deducts 10 points.</p>
+        <p>{{ findings|length }} break{{ "s" if findings|length != 1 else "" }} in this batch. Each break deducts {{ points_per_break }} points.</p>
         <p class="band {{ band }}">{{ band }}</p>
       </div>
     </section>
@@ -255,7 +248,7 @@
           <tr>
             <td>{{ finding.event_id }}</td>
             <td>{{ finding.event_name }}</td>
-            <td><span class="badge {{ finding.break_type }}">{{ badge_label.get(finding.break_type, finding.break_type) }}</span></td>
+            <td><span class="badge {{ badge_classes.get(finding.break_type, 'unknown') }}">{{ badge_labels.get(finding.break_type, finding.break_type) }}</span></td>
             <td>{{ finding.summary }}</td>
             <td>
               <details class="fix">

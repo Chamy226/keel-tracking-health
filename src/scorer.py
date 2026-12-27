@@ -14,7 +14,7 @@ import yaml
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from src.ai_summary import _safe_finding, generate_fix_snippet, generate_summary
-from src.taxonomy import BREAK_TYPES, POINTS_PER_BREAK, health_score_from_findings
+from src.taxonomy import BREAK_TYPES, POINTS_PER_BREAK, health_score_from_findings, health_score_to_band
 
 ROOT = Path(__file__).resolve().parents[1]
 logger = logging.getLogger(__name__)
@@ -158,7 +158,7 @@ with_previous AS (
 SELECT
     w.event_id,
     w.event_name,
-    'Funnel Break' AS break_type,
+    'funnel_break' AS break_type,
     prev.event_name AS property_name,
     'reached ' || w.event_name || ' without ' || prev.event_name AS detail
 FROM with_previous w
@@ -238,7 +238,7 @@ def describe(finding: dict) -> str:
         return (
             f"Line {event_id} {event_name}: unexpected property '{property_name}'."
         )
-    if finding["break_type"] == "Funnel Break":
+    if finding["break_type"] == "funnel_break":
         return f"Line {event_id} {event_name}: reached {event_name} without {property_name}."
     if finding["break_type"] == "malformed_payload":
         return f"Line {event_id}: malformed payload."
@@ -437,7 +437,7 @@ def score(
     connection.close()
     result = {
         "health_score": health_score,
-        "indicator": "green" if health_score == 100 else "red",
+        "indicator": health_score_to_band(health_score),
         "findings": findings,
         "gold_findings": findings_frame,
         "executive_summary": executive_summary,
@@ -595,6 +595,8 @@ def _write_report(result: dict, report_path: Path) -> None:
             break_type: metadata["badge_class"]
             for break_type, metadata in BREAK_TYPES.items()
         },
+        points_per_break=POINTS_PER_BREAK,
+        band=health_score_to_band(result["health_score"]),
     )
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(html)
