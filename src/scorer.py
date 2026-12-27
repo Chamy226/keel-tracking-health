@@ -14,10 +14,9 @@ import yaml
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from src.ai_summary import _safe_finding, generate_fix_snippet, generate_summary
-from src.taxonomy import BREAK_TYPES
+from src.taxonomy import BREAK_TYPES, POINTS_PER_BREAK, health_score_from_findings
 
 ROOT = Path(__file__).resolve().parents[1]
-POINTS_PER_BREAK = 10
 logger = logging.getLogger(__name__)
 
 FINDINGS_SQL = """
@@ -383,15 +382,10 @@ def score(
         connection.executemany("INSERT INTO funnel_steps VALUES (?, ?)", funnel_rows)
     connection.execute(f"CREATE TABLE gold_findings AS {FINDINGS_SQL}")
     connection.execute(f"INSERT INTO gold_findings {FUNNEL_SQL}")
-    health_score = int(
-        connection.execute(
-            """
-            SELECT LEAST(100, GREATEST(0, 100 - COUNT(*) * ?))::INTEGER
-            FROM gold_findings
-            """,
-            [POINTS_PER_BREAK],
-        ).fetchone()[0]
+    findings_total = int(
+        connection.execute("SELECT COUNT(*) FROM gold_findings").fetchone()[0]
     )
+    health_score = health_score_from_findings(findings_total)
     findings_frame = connection.execute(
         """
         SELECT event_id, event_name, break_type, property_name, detail

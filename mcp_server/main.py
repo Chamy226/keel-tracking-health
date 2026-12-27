@@ -31,6 +31,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from src.scorer import load_dictionary, score
+from src.taxonomy import health_score_from_findings
 
 DEFAULT_DB = ROOT / "data" / "keel.duckdb"
 EVENT_NAME = re.compile(r"[A-Za-z0-9_.:-]{1,80}")
@@ -142,7 +143,7 @@ def _health_payload(connection: duckdb.DuckDBPyConnection) -> dict:
         score = int(health_score[0]) if health_score else None
     else:
         total = sum(count for _kind, count in counts)
-        score = max(0, 100 - 10 * total)
+        score = health_score_from_findings(total)
     return {
         "health_score": score,
         "findings_by_type": {kind: count for kind, count in counts},
