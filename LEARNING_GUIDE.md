@@ -404,7 +404,7 @@ The whole module is one function. That is a feature. The audit cannot be blocked
 
 - `os.getenv` reads `OPENAI_API_KEY` from the process environment.
 - `load_dotenv` reads a `.env` file at the repository root. By default, `load_dotenv` does **not** override a variable that is already set in the environment.
-- `FALLBACK` is the exact string `Upgrade to Pro to unlock AI-driven insights.`
+- `FALLBACK` is the exact string `AI summary unavailable.`
 - `openai` is the official Python SDK. The call later uses `openai.chat.completions.create`. There is no custom HTTP client.
 
 ### 2.2 The fallback, in the order the code checks it
@@ -493,7 +493,7 @@ The braces in that example are doubled in the Python format string so `.format()
 If there is no usable key, the function never calls the network. It returns exactly:
 
 ```text
-// Upgrade to Pro to generate the exact code fix.
+// AI-generated fix unavailable.
 ```
 
 The same string is returned when the API throws or the model replies with blank text. A markdown fence, if the model adds one anyway, is stripped so the report shows code rather than backticks.
@@ -504,7 +504,7 @@ The finding passed to the model still does not include the raw property value. A
 
 `src/report_template.html` adds a **Fix** column. Each row has a `<details>` block labeled "Show fix" and a `<pre><code>` of `finding.fix_snippet`. Jinja autoescape is on, so the snippet is text, not HTML the browser runs.
 
-`app.py` does not put the snippet inside the iframe table. When `has_api_key()` is false, `render_dashboard` adds a banner under the download button: "Want AI-generated code fixes to resolve these issues instantly? Upgrade to Keel Pro for $29/month." The **Upgrade** button is a Streamlit button, not an iframe control, because only Streamlit can call `st.toast("Payment integration coming soon!")`. There is no payment provider in this build. The banner is the teaser.
+`app.py` does not require a payment provider or paid upgrade. When `has_api_key()` is false, code fixes and summaries use neutral local fallback text.
 
 With no key, `pytest` still sees exactly five quality findings and a score of 50. The new field is extra data. It is not part of the tuple the tests compare.
 
@@ -764,7 +764,7 @@ Severity already exists beside the score. The dashboard colors PII red, type mis
 
 ### Question 5. The executive summary calls GPT. What does the user see when the key is missing, the key is a placeholder, or OpenAI times out? And are you sending PII to the model?
 
-**Answer.** They see the score and the table either way. `generate_summary` returns `Upgrade to Pro to unlock AI-driven insights.` when the key is absent, when the key is still `my_key_here`, when the call throws any exception, and when the model returns a blank message. The timeout is 20 seconds. The score was computed before this function's result is needed, and a failure cannot change it.
+**Answer.** They see the score and the table either way. `generate_summary` returns `AI summary unavailable.` when the key is absent, when the key is still `my_key_here`, when the call throws any exception, and when the model returns a blank message. The timeout is 20 seconds. The score was computed before this function's result is needed, and a failure cannot change it.
 
 On PII: the detector looks for `@`, but the finding payload sent to the model does not include the raw property value. The PII detail is `string field matches /@/`, and the human summary says the field looks like personal data. The model sees event name, property name, and that classification. I would still not call that a privacy review. A production version would strip the summary call off the request path, send break types and counts rather than row text, and keep a redaction step in front of the client. The current code chooses "the demo still runs with no key" over "the demo requires an account."
 

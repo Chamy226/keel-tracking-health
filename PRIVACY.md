@@ -2,25 +2,19 @@
 
 **Effective date:** 1 December 2026
 
-Keel is a tracking-health auditor. This policy describes what happens to the event dictionary and the event file you give it.
+Keel is a local-first, self-hosted auditor for event-tracking health. It runs on your machine or in a deployment you control. Keel is not a hosted service that receives your events on someone else's servers.
 
-## What Keel processes
+## What stays on the machine
 
-When you upload a `dictionary.yaml` and an `events.jsonl` file, Keel reads those files to score the batch. The bytes are held in memory for that browser session so the dashboard can be redrawn. Scratch files used to run the scorer are deleted when the audit finishes. Keel does not keep a customer database of your events, and it does not store uploaded files permanently.
+You upload a dictionary and an event file for one audit. Those files are written to a temporary directory for that session and deleted as soon as the audit finishes, including when the audit fails. Keel does not keep a customer database of your events.
 
-The app writes `report.html` on the machine that is running it so you can download that audit. The next audit overwrites that file. It is a report, not an archive.
+A self-hosted deployment may overwrite a sanitized `latest_audit.json` so a local automation can read the latest score. That file contains the health score, the event count, and findings limited to the event name, the break type, and the property name.
 
-The planted demo uses the sample files that ship with the repository. Those files are not your data.
+## What can leave the machine
 
-## OpenAI
+Keel does not send raw event payloads, property values, or other personal data to an external model. A summary or a code fix is requested with sanitized metadata only: the event name, the break type, and the property name. Names such as `email`, `phone`, `name`, and `user_id` are rewritten to `identifier` before that request is built. PII findings currently come from email-shaped string values and phone-shaped values on `phone` properties; `name` and `user_id` property names alone are not classified as PII by the scorer. A local model, when one is running, receives the same sanitized metadata and does not leave the machine.
 
-If an API key is configured, Keel sends the finding list to OpenAI (`gpt-4o-mini`) to write an executive summary and a short code fix for each break. A finding contains the event name, the break type, the property name, and a short description of the problem. Keel does not send the raw property values, so an email address or other payload value is not included in the prompt. If no API key is set, Keel does not call OpenAI.
-
-OpenAI processes that request under its own terms. Keel does not use the response to train a model of its own.
-
-## Cookies and tracking
-
-Keel does not use cookies or a third-party tracker to follow you across sites. The app does not sell personal information.
+If no external model is configured, Keel does not make that request.
 
 ## Contact
 

@@ -11,7 +11,7 @@ A broken event looks like a normal row until a funnel, a revenue metric, or a pr
 
 Each audit runs inside DuckDB as a medallion pipeline. Valid rows and malformed rows both land in bronze. Silver types the properties that exploded cleanly. Gold records the breaks. The health score is `LEAST(100, GREATEST(0, 100 - 10 × finding count))`, so it stays between 0 and 100 and each break costs 10 points.
 
-The Streamlit app shows that score, the event count, the critical-finding count, and the findings table. It also writes a downloadable HTML report. An optional OpenAI summary is generated only from `event_name`, `break_type`, and `property_name`. Property values are not sent to the model. Sensitive property names (`email`, `phone`, `name`, `user_id`) are rewritten to `identifier` before the prompt is built.
+The Streamlit app shows that score, the event count, the critical-finding count, and the findings table. It also writes a downloadable HTML report. An optional OpenAI summary is generated only from `event_name`, `break_type`, and `property_name`. Property values are not sent to the model. Sensitive property names such as `email`, `phone`, `name`, and `user_id` are rewritten to `identifier` before the prompt is built.
 
 Gold can contain these break types:
 
@@ -21,11 +21,11 @@ Gold can contain these break types:
 | `type_mismatch` | A value is present, but its JSON type does not match the dictionary. A dictionary type of `timestamp` must cast with `TRY_CAST`. |
 | `unknown_event` | The event name is not in the dictionary. Its keys are not also scored as unexpected properties. |
 | `unexpected_property` | A known event carries a property the dictionary does not declare. |
-| `pii` | A string contains `@`, or the property name is `email`, `phone`, `name`, or `user_id`. |
+| `pii` | A string contains an email-shaped `@` value, or a `phone` property contains a phone-shaped value. |
 | `malformed_payload` | A line is not a JSON object with a string `event` and a properties object. |
 | `Funnel Break` | A user reaches a funnel step without the immediately previous step. The detail is `reached {event} without {previous step}` and does not include the user id. |
 
-The demo dictionary describes `add_to_cart`, `checkout_started`, `purchase`, and `signup`, plus a Checkout Flow funnel of those first three events. Because the PII rule treats `user_id` and `email` as personal-data keys regardless of their values, a realistic batch that uses those keys will score low. That is the current rule.
+The demo dictionary describes `add_to_cart`, `checkout_started`, `purchase`, and `signup`, plus a Checkout Flow funnel of those first three events.
 
 Databricks is a portfolio mapping of the same pipeline in PySpark (`databricks_job.py`). This repository does not deploy a Databricks job and does not store a workspace host or token. The Spark job does not include the funnel or unexpected-property checks. The Streamlit app is the local product. A hosted prototype is at https://keel-tracking-health-vlj2ksuusvntzcsvust84p.streamlit.app. That deployment is updated only when this repository is pushed.
 
@@ -108,7 +108,7 @@ For the optional executive summary, create a `.env` file in the repository root.
 OPENAI_API_KEY=your_key_here
 ```
 
-A missing key, or the placeholder `my_key_here`, keeps the score and the findings table. The summary falls back to `Upgrade to Pro to unlock AI-driven insights.`
+A missing key, or the placeholder `my_key_here`, keeps the score and the findings table. The summary falls back to `AI summary unavailable.`
 
 Run the tests with the key removed from the environment:
 
@@ -170,7 +170,7 @@ That command speaks MCP on stdin and stdout. For Streamable HTTP instead:
 
 ## Docker Compose
 
-Compose starts the Streamlit app and n8n on one network. Both services see the same DuckDB volume. The app writes `/var/keel/keel.duckdb`. n8n mounts that volume read-only.
+Compose starts the Streamlit app and n8n on one network. The app writes `/var/keel/keel.duckdb`; n8n mounts that volume read-only. The DuckDB read model is available to n8n only as shared volume state, while the daily workflow currently reads `latest_audit.json`.
 
 1. Copy the example environment file and fill in only the keys you use.
 
@@ -188,12 +188,12 @@ docker compose up --build
 
 The workflow JSON files are mounted at `/files/workflows` inside n8n. Import these three files from the n8n UI:
 
-- `keel-daily-health-digest.json` fetches `KEEL_AUDIT_URL`, sends the allowlisted findings to Groq, and posts a Telegram digest.
+- `keel-daily-health-digest.json` reads sanitized output from `/var/keel/latest_audit.json` through the read-only shared volume, sends the allowlisted findings to Groq, and posts a Telegram digest.
 - `keel-critical-alert.json` listens on the webhook path `keel-audit-finished` and alerts when the score is below 50 or PII was detected.
 - `keel-weekly-databricks-sync.json` calls `POST {DATABRICKS_HOST}/api/2.1/jobs/run-now`.
 
 `N8N_BLOCK_ENV_ACCESS_IN_NODE` is set to `false` so those nodes can read `$env`. Set `N8N_ENCRYPTION_KEY` before you save credentials. n8n will generate one if you leave it empty, and saved credentials will not survive a new empty key.
 
-The Telegram nodes still need a Telegram credential in the n8n UI. `TELEGRAM_CHAT_ID` and `TELEGRAM_BOT_TOKEN` are passed into the container for that setup. `KEEL_AUDIT_URL` must be an HTTP endpoint that returns the `score()` JSON (`health_score` and `findings`). The Streamlit process does not serve that API. Point the variable at a service that does, or the daily digest has nothing to fetch.
+The Telegram nodes still need a Telegram credential in the n8n UI. `TELEGRAM_CHAT_ID` and `TELEGRAM_BOT_TOKEN` are passed into the container for that setup.
 
-Pin `n8nio/n8n:latest` to a specific tag before you treat this Compose file as a production deploy.
+`KEEL_AUDIT_URL` is currently unused. The Streamlit process does not serve an HTTP API. The n8n daily workflow reads `latest_audit.json` from the read-only volume instead of querying a live DuckDB database or `KEEL_AUDIT_URL`.

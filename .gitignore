@@ -1,8 +1,12 @@
 .venv/
 __pycache__/
+*.py[cod]
 .pytest_cache/
 .DS_Store
 .env
 data/
 *.duckdb
 *.duckdb.wal
+latest_audit.json
+report.html
+*.tmp

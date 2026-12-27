@@ -13,7 +13,7 @@ services:
     restart: unless-stopped
 
   n8n:
-    image: n8nio/n8n:latest
+    image: n8nio/n8n:1.82.1
     ports:
       - "5678:5678"
     depends_on:
@@ -25,6 +25,7 @@ services:
       WEBHOOK_URL: http://localhost:5678/
       GENERIC_TIMEZONE: ${GENERIC_TIMEZONE:-Asia/Bangkok}
       N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      NODE_FUNCTION_ALLOW_BUILTIN: fs
       N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:-}
       KEEL_DUCKDB_PATH: /var/keel/keel.duckdb
       KEEL_AUDIT_URL: ${KEEL_AUDIT_URL:-}
