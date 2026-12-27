@@ -602,8 +602,8 @@ def _write_report(result: dict, report_path: Path) -> None:
 
 def main() -> None:
     result = score(
-        ROOT / "data" / "dictionary.yaml",
-        ROOT / "data" / "events.jsonl",
+        ROOT / "demo" / "dictionary.yaml",
+        ROOT / "demo" / "events.jsonl",
         ROOT / "report.html",
     )
     print(f"health_score={result['health_score']} indicator={result['indicator']}")

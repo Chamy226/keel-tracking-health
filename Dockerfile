@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.12.15-slim
 
 WORKDIR /app
 
@@ -7,7 +7,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app.py .
 COPY src ./src
-COPY data/dictionary.yaml data/events.jsonl data/
+COPY demo ./demo
+COPY demo/dictionary.yaml demo/events.jsonl data/
 COPY .streamlit ./.streamlit
 
 ENV KEEL_DUCKDB_PATH=/var/keel/keel.duckdb

@@ -11,7 +11,7 @@ Or with Streamable HTTP:
 The server reads KEEL_DUCKDB_PATH when that file exists. The scorer writes it
 only when the same variable is set, and the file stores the dictionary plus
 break types. It does not store property values. Without that file, the server
-scores data/dictionary.yaml and data/events.jsonl in memory.
+scores demo/dictionary.yaml and demo/events.jsonl in memory.
 """
 
 from __future__ import annotations
@@ -59,8 +59,8 @@ def _connect() -> duckdb.DuckDBPyConnection:
 
 def _memory_read_model() -> duckdb.DuckDBPyConnection:
     """Score the on-disk demo batch and keep only columns that cannot hold a value."""
-    dictionary_path = ROOT / "data" / "dictionary.yaml"
-    events_path = ROOT / "data" / "events.jsonl"
+    dictionary_path = ROOT / "demo" / "dictionary.yaml"
+    events_path = ROOT / "demo" / "events.jsonl"
     result = score(
         dictionary_path=dictionary_path,
         events_path=events_path,
