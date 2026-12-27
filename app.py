@@ -224,6 +224,8 @@ def _score_in_session_dir(
     temp_dir = Path(
         tempfile.mkdtemp(prefix=f"keel-session-{st.session_state.session_id}-")
     )
+    output_dir_setting = (st.session_state.get("output_dir_setting") or "").strip()
+    output_dir = Path(output_dir_setting) if output_dir_setting else None
     try:
         try:
             if dictionary_bytes is None:
@@ -236,6 +238,7 @@ def _score_in_session_dir(
                     events_path,
                     report_path,
                     tenant_id=st.session_state.session_id,
+                    output_dir=output_dir,
                 )
             else:
                 (temp_dir / "dictionary.yaml").write_bytes(dictionary_bytes)
@@ -248,6 +251,7 @@ def _score_in_session_dir(
                     temp_dir,
                     report_path=report_path,
                     tenant_id=st.session_state.session_id,
+                    output_dir=output_dir,
                 )
             return result, report_path.read_text(encoding="utf-8"), event_count
         except (ValueError, yaml.YAMLError):
@@ -393,7 +397,7 @@ def render_sidebar() -> tuple:
         with st.expander("Advanced Settings"):
             if "output_dir_setting" not in st.session_state:
                 st.session_state.output_dir_setting = os.environ.get("OUTPUT_DIR", "")
-            output_dir = st.text_input("OUTPUT_DIR", key="output_dir_setting")
+            st.text_input("OUTPUT_DIR", key="output_dir_setting")
             run_profile = st.button("Profile without a dictionary", width="stretch")
             run_demo = st.button("Run the 10,000-event demo", width="stretch")
         st.markdown(
@@ -401,8 +405,6 @@ def render_sidebar() -> tuple:
             ' · <a href="https://github.com/Chamy226/keel-tracking-health/blob/main/TERMS.md">Terms</a></p>',
             unsafe_allow_html=True,
         )
-    if output_dir.strip():
-        os.environ["OUTPUT_DIR"] = output_dir.strip()
     return dictionary_file, events_file, run_audit, run_profile, run_demo
 
 
@@ -488,6 +490,13 @@ def render_results() -> None:
         result.get("findings") or [],
         mode=result.get("mode") or "audit",
     )
+    artifacts = result.get("artifacts") or {}
+    if artifacts.get("latest_audit") == "failed":
+        st.warning("Could not write latest_audit.json. Check the OUTPUT_DIR setting and folder permissions.")
+    elif artifacts.get("latest_audit") == "written":
+        st.caption("Saved latest_audit.json to your output folder.")
+    if artifacts.get("read_model") == "failed":
+        st.warning("Could not update the DuckDB read model. MCP tools may show stale results.")
     if st.session_state.get("audit_source") == "demo" and not st.session_state.get("demo_toasted"):
         st.toast("Successfully completed the 10,000-event demo!")
         st.session_state.demo_toasted = True

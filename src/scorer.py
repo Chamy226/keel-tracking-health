@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+import tempfile
 from pathlib import Path
 
 import duckdb
@@ -11,9 +13,11 @@ import yaml
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from src.ai_summary import _safe_finding, generate_fix_snippet, generate_summary
+from src.taxonomy import BREAK_TYPES
 
 ROOT = Path(__file__).resolve().parents[1]
 POINTS_PER_BREAK = 10
+logger = logging.getLogger(__name__)
 
 FINDINGS_SQL = """
 WITH props AS (
@@ -166,11 +170,17 @@ ORDER BY w.event_id
 
 
 def load_dictionary(dictionary_path: Path) -> list[tuple[str, str, str]]:
-    document = yaml.safe_load(Path(dictionary_path).read_text())
+    document = yaml.safe_load(Path(dictionary_path).read_text(encoding="utf-8")) or {}
+    events = document.get("events") if isinstance(document, dict) else None
+    if not isinstance(events, dict):
+        raise ValueError("The dictionary needs an events map.")
     rows = []
-    for event_name, spec in document["events"].items():
-        for property_name, expected_type in spec["required"].items():
-            rows.append((event_name, property_name, expected_type))
+    for event_name, spec in events.items():
+        required = (spec or {}).get("required") or {}
+        if not isinstance(required, dict):
+            raise ValueError(f"Event '{event_name}' needs a required map.")
+        for property_name, expected_type in required.items():
+            rows.append((event_name, property_name, str(expected_type)))
     return rows
 
 
@@ -252,6 +262,9 @@ def score(
     events_path: Path | None = None,
     report_path: Path | None = None,
     tenant_id: str = "local",
+    write_artifacts: bool = True,
+    summarize: bool = True,
+    output_dir: Path | None = None,
 ) -> dict:
     dictionary_path, events_path = _resolve_inputs(dictionary_path, events_path)
     dictionary_rows = load_dictionary(dictionary_path)
@@ -398,14 +411,26 @@ def score(
         finding["fix_snippet"] = ""
         findings.append(finding)
 
-    _write_latest_audit(health_score, len(valid_rows) + len(dead_rows), findings)
-    executive_summary = generate_summary(findings)
-    for finding in findings:
-        finding["fix_snippet"] = generate_fix_snippet(finding)
+    latest_audit_status = "skipped"
+    if write_artifacts:
+        latest_audit_status = _write_latest_audit(
+            health_score,
+            len(valid_rows) + len(dead_rows),
+            findings,
+            output_dir=output_dir,
+        )
+    if summarize:
+        executive_summary = generate_summary(findings)
+        for finding in findings:
+            finding["fix_snippet"] = generate_fix_snippet(finding)
+    else:
+        executive_summary = ""
     findings_frame["property_name"] = [finding["property_name"] for finding in findings]
     findings_frame["summary"] = [finding["summary"] for finding in findings]
     findings_frame["fix_snippet"] = [finding["fix_snippet"] for finding in findings]
-    _persist_read_model(connection, health_score)
+    read_model_status = "skipped"
+    if write_artifacts:
+        read_model_status = _persist_read_model(connection, health_score)
     connection.close()
     result = {
         "health_score": health_score,
@@ -413,6 +438,7 @@ def score(
         "findings": findings,
         "gold_findings": findings_frame,
         "executive_summary": executive_summary,
+        "artifacts": {"latest_audit": latest_audit_status, "read_model": read_model_status},
     }
 
     if report_path is not None:
@@ -441,31 +467,52 @@ def _public_finding(finding: dict) -> dict:
     return safe
 
 
-def _write_latest_audit(health_score: int, total_events: int, findings: list) -> None:
-    """Overwrite latest_audit.json so a shared volume always has the newest audit."""
-    directory = _audit_output_dir()
+def _write_latest_audit(
+    health_score: int,
+    total_events: int,
+    findings: list,
+    output_dir: Path | None = None,
+) -> str:
+    """Atomically write the latest audit summary to prevent read/write collisions."""
+    directory = output_dir if output_dir is not None else _audit_output_dir()
     if directory is None:
-        return
-    directory.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "health_score": int(health_score),
-        "total_events": int(total_events),
-        "findings": [_public_finding(finding) for finding in findings],
-    }
-    destination = directory / "latest_audit.json"
-    temporary = directory / ".latest_audit.json.tmp"
-    temporary.write_text(json.dumps(payload), encoding="utf-8")
-    os.replace(temporary, destination)
+        return "skipped"
+    temp_path = ""
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        fd, temp_path = tempfile.mkstemp(dir=directory, suffix=".json.tmp")
+        payload = {
+            "health_score": int(health_score),
+            "total_events": int(total_events),
+            "findings": [_public_finding(finding) for finding in findings],
+        }
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_path, directory / "latest_audit.json")
+        temp_path = ""
+        return "written"
+    except OSError as exc:
+        logger.warning("Failed to write latest_audit.json: %s", exc)
+        print(f"Warning: Failed to write latest_audit.json: {exc}")
+        return "failed"
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except OSError as exc:
+                logger.warning("Failed to remove temporary audit file %s: %s", temp_path, exc)
 
 
-def _persist_read_model(connection, health_score: int) -> None:
+def _persist_read_model(connection, health_score: int) -> str:
     """Write the dictionary and finding counts for the MCP server.
 
     The file has no property values, summaries, or raw lines.
     """
     raw_path = os.environ.get("KEEL_DUCKDB_PATH")
     if not raw_path:
-        return
+        return "skipped"
     path = Path(raw_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     escaped = str(path).replace("'", "''")
@@ -491,11 +538,18 @@ def _persist_read_model(connection, health_score: int) -> None:
             [health_score],
         )
         connection.execute("DETACH keel_read_model")
-    except Exception:
+        return "written"
+    except Exception as exc:
+        logger.warning(
+            "Failed to persist the DuckDB read model at %s: %s",
+            path,
+            exc,
+        )
         try:
             connection.execute("DETACH keel_read_model")
-        except Exception:
-            pass
+        except Exception as detach_exc:
+            logger.warning("Failed to detach DuckDB read model: %s", detach_exc)
+        return "failed"
 
 
 def _write_report(result: dict, report_path: Path) -> None:
@@ -509,6 +563,14 @@ def _write_report(result: dict, report_path: Path) -> None:
         indicator=result["indicator"],
         findings=result["findings"],
         executive_summary=result["executive_summary"],
+        badge_labels={
+            break_type: metadata["label"]
+            for break_type, metadata in BREAK_TYPES.items()
+        },
+        badge_classes={
+            break_type: metadata["badge_class"]
+            for break_type, metadata in BREAK_TYPES.items()
+        },
     )
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(html)
