@@ -63,3 +63,15 @@ class RunRecord:
     created_at: datetime
     health_score: int | None
     summary: str
+
+
+@dataclass(frozen=True)
+class RunOutcome:
+    """One finished audit or profile run, in a UI-independent shape."""
+
+    mode: str
+    result: dict
+    report_html: str
+    event_count: int
+    artifacts: dict = field(default_factory=dict)
+    duration_ms: int | None = None

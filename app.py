@@ -6,7 +6,6 @@ import html
 import json
 import logging
 import os
-import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -19,9 +18,9 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.ingest import normalize_to_jsonl
-from src.profiler import profile_dataset
-from src.scorer import load_dictionary, score
+from src import service
+from src.scorer import load_dictionary
+from src.service import IngestError
 from src.taxonomy import BREAK_TYPES, health_score_to_band
 
 DATA_DIR = ROOT / "data"
@@ -214,112 +213,65 @@ def _remember_audit(scored: tuple[dict, str, int] | None) -> None:
     st.session_state.event_count = event_count
 
 
+def _session_output_dir() -> Path | None:
+    setting = (st.session_state.get("output_dir_setting") or "").strip()
+    return Path(setting) if setting else None
+
+
 def _score_in_session_dir(
     dictionary_bytes: bytes | None,
     events_bytes: bytes | None,
     events_name: str = "events.jsonl",
 ) -> tuple[dict, str, int] | None:
-    """Score one batch from a private directory, then delete that directory."""
-    temp_dir = Path(
-        tempfile.mkdtemp(prefix=f"keel-session-{st.session_state.session_id}-")
-    )
-    output_dir_setting = (st.session_state.get("output_dir_setting") or "").strip()
-    output_dir = Path(output_dir_setting) if output_dir_setting else None
+    """Delegate one audit batch to the service layer."""
     try:
-        try:
-            if dictionary_bytes is None:
-                dictionary_path = MASSIVE_DICTIONARY
-                events_path = MASSIVE_EVENTS
-                event_count = _event_count(events_path.read_bytes())
-                report_path = temp_dir / "report.html"
-                result = score(
-                    dictionary_path,
-                    events_path,
-                    report_path,
-                    tenant_id=st.session_state.session_id,
-                    output_dir=output_dir,
-                )
-            else:
-                (temp_dir / "dictionary.yaml").write_bytes(dictionary_bytes)
-                events_path = _prepare_events_file(temp_dir, events_bytes, events_name)
-                if events_path is None:
-                    return None
-                event_count = _event_count(events_path.read_bytes())
-                report_path = temp_dir / "report.html"
-                result = score(
-                    temp_dir,
-                    report_path=report_path,
-                    tenant_id=st.session_state.session_id,
-                    output_dir=output_dir,
-                )
-            return result, report_path.read_text(encoding="utf-8"), event_count
-        except (ValueError, yaml.YAMLError):
-            st.session_state.ingest_error = DICTIONARY_ERROR
-            return None
-        except Exception as exc:
-            logger.warning("Audit session failed: %s", exc)
-            st.session_state.ingest_error = AUDIT_ERROR
-            return None
-    finally:
-        shutil.rmtree(temp_dir, ignore_errors=True)
-
-
-def _prepare_events_file(temp_dir: Path, events_bytes: bytes, events_name: str) -> Path | None:
-    """Return events.jsonl, converting CSV and Excel inside the session directory."""
-    extension = Path(events_name).suffix.lower()
-    events_path = temp_dir / "events.jsonl"
-    if extension in {".jsonl", ".json"}:
-        events_path.write_bytes(events_bytes)
-        return events_path
-    raw_path = temp_dir / f"upload{extension or '.bin'}"
-    raw_path.write_bytes(events_bytes)
-    try:
-        normalize_to_jsonl(str(raw_path), str(events_path))
-    except Exception as exc:
-        logger.warning("Could not convert uploaded events file %s: %s", events_name, exc)
-        st.session_state.ingest_error = f"Could not read that events file. {exc}"
+        if dictionary_bytes is None:
+            outcome = service.run_demo(
+                session_id=st.session_state.session_id,
+                output_dir=_session_output_dir(),
+            )
+        else:
+            outcome = service.run_audit(
+                dictionary_bytes,
+                events_bytes,
+                events_name,
+                session_id=st.session_state.session_id,
+                output_dir=_session_output_dir(),
+            )
+    except IngestError as exc:
+        st.session_state.ingest_error = str(exc)
         return None
-    return events_path
+    except (ValueError, yaml.YAMLError):
+        st.session_state.ingest_error = DICTIONARY_ERROR
+        return None
+    except Exception as exc:
+        logger.warning("Audit session failed: %s", exc)
+        st.session_state.ingest_error = AUDIT_ERROR
+        return None
+    return outcome.result, outcome.report_html, outcome.event_count
 
 
 def _profile_in_session_dir(
     events_bytes: bytes | None,
     events_name: str,
 ) -> tuple[dict, str, int] | None:
-    """Profile one uploaded table from a private directory, then delete that directory."""
-    temp_dir = Path(
-        tempfile.mkdtemp(prefix=f"keel-session-{st.session_state.session_id}-")
-    )
+    """Delegate one profile run to the service layer."""
+    if not events_bytes:
+        st.session_state.ingest_error = (
+            "Upload a data file to profile it without a dictionary."
+        )
+        return None
     try:
-        if not events_bytes:
-            st.session_state.ingest_error = "Upload a data file to profile it without a dictionary."
-            return None
-        extension = Path(events_name).suffix.lower() or ".csv"
-        raw_path = temp_dir / f"upload{extension}"
-        raw_path.write_bytes(events_bytes)
-        try:
-            profile = profile_dataset(str(raw_path))
-        except Exception as exc:
-            logger.warning("Could not profile uploaded data file %s: %s", events_name, exc)
-            st.session_state.ingest_error = f"Could not profile that file. {exc}"
-            return None
-        report_html = _profile_report_html(profile)
-        return profile, report_html, int(profile["row_count"])
-    finally:
-        shutil.rmtree(temp_dir, ignore_errors=True)
-
-
-def _profile_report_html(profile: dict) -> str:
-    items = "".join(
-        f"<li>{html.escape(str(finding.get('detail') or ''))}</li>"
-        for finding in profile.get("findings") or []
-    )
-    return (
-        "<!DOCTYPE html><html><body>"
-        f"<h1>Data Quality Score {int(profile['health_score'])}</h1>"
-        f"<p>{html.escape(profile.get('executive_summary') or '')}</p>"
-        f"<ul>{items}</ul></body></html>"
-    )
+        outcome = service.run_profile(
+            events_bytes,
+            events_name,
+            session_id=st.session_state.session_id,
+        )
+    except Exception as exc:
+        logger.warning("Could not profile uploaded data file %s: %s", events_name, exc)
+        st.session_state.ingest_error = f"Could not profile that file. {exc}"
+        return None
+    return outcome.result, outcome.report_html, outcome.event_count
 
 
 def _findings_frame(findings: list) -> pd.DataFrame:
