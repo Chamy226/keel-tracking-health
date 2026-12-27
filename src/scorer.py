@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import tempfile
+import time
 from pathlib import Path
 
 import duckdb
@@ -266,6 +267,7 @@ def score(
     summarize: bool = True,
     output_dir: Path | None = None,
 ) -> dict:
+    started = time.perf_counter()
     dictionary_path, events_path = _resolve_inputs(dictionary_path, events_path)
     dictionary_rows = load_dictionary(dictionary_path)
     valid_rows, dead_rows = load_events(events_path)
@@ -411,6 +413,7 @@ def score(
         finding["fix_snippet"] = ""
         findings.append(finding)
 
+    duration_ms = int((time.perf_counter() - started) * 1000)
     latest_audit_status = "skipped"
     if write_artifacts:
         latest_audit_status = _write_latest_audit(
@@ -430,7 +433,13 @@ def score(
     findings_frame["fix_snippet"] = [finding["fix_snippet"] for finding in findings]
     read_model_status = "skipped"
     if write_artifacts:
-        read_model_status = _persist_read_model(connection, health_score)
+        read_model_status = _persist_read_model(
+            connection,
+            health_score,
+            duration_ms=duration_ms,
+            total_events=len(valid_rows) + len(dead_rows),
+            findings_count=len(findings),
+        )
     connection.close()
     result = {
         "health_score": health_score,
@@ -439,6 +448,7 @@ def score(
         "gold_findings": findings_frame,
         "executive_summary": executive_summary,
         "artifacts": {"latest_audit": latest_audit_status, "read_model": read_model_status},
+        "duration_ms": duration_ms,
     }
 
     if report_path is not None:
@@ -505,10 +515,18 @@ def _write_latest_audit(
                 logger.warning("Failed to remove temporary audit file %s: %s", temp_path, exc)
 
 
-def _persist_read_model(connection, health_score: int) -> str:
+def _persist_read_model(
+    connection,
+    health_score: int,
+    *,
+    duration_ms: int | None = None,
+    total_events: int | None = None,
+    findings_count: int | None = None,
+) -> str:
     """Write the dictionary and finding counts for the MCP server.
 
     The file has no property values, summaries, or raw lines.
+    duration_ms measures the DuckDB pipeline only (ingest to gold findings to score); AI summarization and artifact writes are excluded. audited_at is the persist time.
     """
     raw_path = os.environ.get("KEEL_DUCKDB_PATH")
     if not raw_path:
@@ -531,11 +549,23 @@ def _persist_read_model(connection, health_score: int) -> str:
             """
         )
         connection.execute(
-            "CREATE OR REPLACE TABLE keel_read_model.audit_meta (health_score INTEGER)"
+            """
+            CREATE OR REPLACE TABLE keel_read_model.audit_meta (
+                health_score INTEGER,
+                audited_at TIMESTAMPTZ,
+                duration_ms BIGINT,
+                total_events INTEGER,
+                findings_count INTEGER
+            )
+            """
         )
         connection.execute(
-            "INSERT INTO keel_read_model.audit_meta VALUES (?)",
-            [health_score],
+            """
+            INSERT INTO keel_read_model.audit_meta
+                (health_score, audited_at, duration_ms, total_events, findings_count)
+            VALUES (?, CURRENT_TIMESTAMP, ?, ?, ?)
+            """,
+            [health_score, duration_ms, total_events, findings_count],
         )
         connection.execute("DETACH keel_read_model")
         return "written"

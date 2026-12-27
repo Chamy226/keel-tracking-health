@@ -60,7 +60,12 @@ def _memory_read_model() -> duckdb.DuckDBPyConnection:
     """Score the on-disk demo batch and keep only columns that cannot hold a value."""
     dictionary_path = ROOT / "data" / "dictionary.yaml"
     events_path = ROOT / "data" / "events.jsonl"
-    result = score(dictionary_path, events_path)
+    result = score(
+        dictionary_path=dictionary_path,
+        events_path=events_path,
+        write_artifacts=False,
+        summarize=False,
+    )
     connection = duckdb.connect()
     connection.execute(
         """
@@ -82,10 +87,29 @@ def _memory_read_model() -> duckdb.DuckDBPyConnection:
     ]
     if break_types:
         connection.executemany("INSERT INTO gold_findings VALUES (?)", break_types)
-    connection.execute("CREATE TABLE audit_meta (health_score INTEGER)")
     connection.execute(
-        "INSERT INTO audit_meta VALUES (?)",
-        [int(result["health_score"])],
+        """
+        CREATE TABLE audit_meta (
+            health_score INTEGER,
+            audited_at TIMESTAMPTZ,
+            duration_ms BIGINT,
+            total_events INTEGER,
+            findings_count INTEGER
+        )
+        """
+    )
+    connection.execute(
+        """
+        INSERT INTO audit_meta
+            (health_score, audited_at, duration_ms, total_events, findings_count)
+        VALUES (?, CURRENT_TIMESTAMP, ?, ?, ?)
+        """,
+        [
+            int(result["health_score"]),
+            result.get("duration_ms"),
+            None,
+            len(result["findings"]),
+        ],
     )
     return connection
 
