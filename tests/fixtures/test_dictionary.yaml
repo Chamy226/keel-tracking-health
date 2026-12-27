@@ -1,0 +1,23 @@
+events:
+  product_viewed:
+    required:
+      user_id: string
+      product_id: string
+  add_to_cart:
+    required:
+      user_id: string
+      product_id: string
+      quantity: number
+  checkout_started:
+    required:
+      user_id: string
+      cart_value: number
+  purchase_completed:
+    required:
+      user_id: string
+      total_amount: number
+      currency: string
+  user_signed_up:
+    required:
+      user_id: string
+      email: string

@@ -2,6 +2,8 @@ import importlib.util
 import json
 import shutil
 import tempfile
+
+import pytest
 from concurrent.futures import ThreadPoolExecutor
 from html import unescape
 from pathlib import Path
@@ -9,6 +11,7 @@ from pathlib import Path
 from src.scorer import score
 
 ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 EXPECTED = {
     ("unknown_event", "page_view", None),
@@ -22,8 +25,8 @@ EXPECTED = {
 def test_detects_exactly_five_planted_bugs(tmp_path):
     report_path = tmp_path / "report.html"
     result = score(
-        ROOT / "data" / "dictionary.yaml",
-        ROOT / "data" / "events.jsonl",
+        FIXTURES / "dictionary.yaml",
+        FIXTURES / "events.jsonl",
         report_path,
     )
 
@@ -34,6 +37,15 @@ def test_detects_exactly_five_planted_bugs(tmp_path):
 
     assert found == EXPECTED
     assert len(result["findings"]) == 5
+    counts = {}
+    for finding in result["findings"]:
+        counts[finding["break_type"]] = counts.get(finding["break_type"], 0) + 1
+    assert counts == {
+        "missing_property": 2,
+        "type_mismatch": 1,
+        "unknown_event": 1,
+        "pii": 1,
+    }
     assert result["health_score"] == 50
     assert result["indicator"] == "red"
 
@@ -65,7 +77,7 @@ def test_funnel_breaks_when_a_user_skips_a_step(tmp_path):
     )
 
     result = score(
-        ROOT / "data" / "dictionary.yaml",
+        FIXTURES / "dictionary.yaml",
         events_path,
         tmp_path / "report.html",
     )
@@ -92,7 +104,7 @@ def test_funnel_breaks_when_a_user_skips_a_step(tmp_path):
 
 def test_generated_dataset_flags_unexpected_color(tmp_path):
     spec = importlib.util.spec_from_file_location(
-        "test_dataset", ROOT / "data" / "test_dataset.py"
+        "test_dataset", FIXTURES / "sample_dataset.py"
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -100,8 +112,8 @@ def test_generated_dataset_flags_unexpected_color(tmp_path):
 
     report_path = tmp_path / "report.html"
     result = score(
-        ROOT / "data" / "test_dictionary.yaml",
-        ROOT / "data" / "test_events.jsonl",
+        FIXTURES / "test_dictionary.yaml",
+        FIXTURES / "test_events.jsonl",
         report_path,
     )
     found = {
@@ -186,10 +198,10 @@ def test_pii_flags_real_contact_values_only(tmp_path):
 def test_score_reads_a_session_directory(tmp_path):
     source = tmp_path / "keel-session-test"
     source.mkdir()
-    (source / "dictionary.yaml").write_text((ROOT / "data" / "dictionary.yaml").read_text())
-    (source / "events.jsonl").write_text((ROOT / "data" / "events.jsonl").read_text())
+    (source / "dictionary.yaml").write_text((FIXTURES / "dictionary.yaml").read_text())
+    (source / "events.jsonl").write_text((FIXTURES / "events.jsonl").read_text())
 
-    via_files = score(ROOT / "data" / "dictionary.yaml", ROOT / "data" / "events.jsonl")
+    via_files = score(FIXTURES / "dictionary.yaml", FIXTURES / "events.jsonl")
     via_dir = score(source, tenant_id="tenant-a")
 
     assert via_dir["health_score"] == via_files["health_score"]
@@ -211,7 +223,7 @@ def test_malformed_lines_become_findings(tmp_path):
         + "\n"
     )
 
-    result = score(ROOT / "data" / "dictionary.yaml", events_path, tmp_path / "report.html")
+    result = score(FIXTURES / "dictionary.yaml", events_path, tmp_path / "report.html")
     malformed = [finding for finding in result["findings"] if finding["break_type"] == "malformed_payload"]
 
     assert len(malformed) == 4
@@ -259,6 +271,144 @@ def test_prompt_sends_only_safe_fields(monkeypatch):
         assert "add_to_cart" in prompt
 
 
+def test_email_shaped_event_name_never_reaches_the_model(monkeypatch):
+    captured = []
+
+    class _Message:
+        content = "ok"
+
+    class _Choice:
+        message = _Message()
+
+    class _Response:
+        choices = [_Choice()]
+
+    def _create(**kwargs):
+        captured.append(kwargs["messages"][0]["content"])
+        return _Response()
+
+    monkeypatch.setattr("src.ai_summary._ollama_available", lambda: False)
+    monkeypatch.setattr("src.ai_summary.has_api_key", lambda: True)
+    monkeypatch.setattr("src.ai_summary.read_api_key", lambda: "sk-test")
+    monkeypatch.setattr("src.ai_summary.openai.chat.completions.create", _create)
+
+    from src.ai_summary import generate_fix_snippet, generate_summary
+
+    finding = {
+        "event_name": "ada@example.com",
+        "break_type": "unknown_event",
+        "property_name": "email",
+        "detail": "ada@example.com",
+    }
+    generate_summary([finding])
+    generate_fix_snippet(finding)
+
+    assert captured
+    for prompt in captured:
+        assert "@" not in prompt
+        assert "ada" not in prompt
+        assert "email" not in prompt
+        assert "identifier" in prompt
+
+
+def test_latest_audit_replaces_a_unique_temp_file(tmp_path):
+    from src.scorer import _write_latest_audit
+
+    _write_latest_audit(
+        50,
+        2,
+        [
+            {
+                "event_name": "ada@example.com",
+                "break_type": "unknown_event",
+                "property_name": "email",
+                "detail": "ada@example.com",
+            }
+        ],
+        output_dir=tmp_path,
+    )
+
+    written = json.loads((tmp_path / "latest_audit.json").read_text())
+    assert written == {
+        "health_score": 50,
+        "total_events": 2,
+        "findings": [
+            {
+                "event_name": None,
+                "break_type": "unknown_event",
+                "property_name": "identifier",
+            }
+        ],
+    }
+    assert list(tmp_path.glob("*.json.tmp")) == []
+
+
+def test_latest_audit_survives_a_volume_error(tmp_path, monkeypatch, capsys):
+    from src.scorer import _write_latest_audit
+
+    def _boom(*_args, **_kwargs):
+        raise OSError("read-only")
+
+    monkeypatch.setattr("src.scorer.os.replace", _boom)
+    _write_latest_audit(10, 1, [], output_dir=tmp_path)
+
+    assert not (tmp_path / "latest_audit.json").exists()
+    assert "Failed to write latest_audit.json" in capsys.readouterr().out
+    assert list(tmp_path.glob("*.json.tmp")) == []
+
+
+def test_score_can_skip_models_and_artifact_writes(tmp_path, monkeypatch):
+    def _boom(*_args, **_kwargs):
+        raise AssertionError("model should not be called")
+
+    monkeypatch.setattr("src.scorer.generate_summary", _boom)
+    monkeypatch.setattr("src.scorer.generate_fix_snippet", _boom)
+    monkeypatch.setenv("OUTPUT_DIR", str(tmp_path / "out"))
+    monkeypatch.setenv("KEEL_DUCKDB_PATH", str(tmp_path / "keel.duckdb"))
+
+    result = score(
+        FIXTURES / "dictionary.yaml",
+        FIXTURES / "events.jsonl",
+        write_artifacts=False,
+        summarize=False,
+    )
+
+    assert result["health_score"] == 50
+    assert result["executive_summary"] == ""
+    assert not (tmp_path / "out" / "latest_audit.json").exists()
+    assert not (tmp_path / "keel.duckdb").exists()
+
+
+def test_dictionary_without_events_map_does_not_crash(tmp_path):
+    dictionary_path = tmp_path / "dictionary.yaml"
+    dictionary_path.write_text("name: bare\n", encoding="utf-8")
+    events_path = tmp_path / "events.jsonl"
+    events_path.write_text(
+        '{"event": "purchase", "properties": {"amount": 1, "currency": "USD"}}\n',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="events map"):
+        score(dictionary_path, events_path)
+
+    from streamlit.testing.v1 import AppTest
+
+    app = AppTest.from_file(str(ROOT / "app.py"), default_timeout=30)
+    app.run()
+    visible = " ".join((item.value or "") for item in app.markdown)
+    assert "Upload your event dictionary and JSONL logs in the sidebar to begin the audit." in visible
+    uploaders = list(app.sidebar.file_uploader)
+    uploaders[0].upload("dictionary.yaml", b"name: bare\n")
+    uploaders[1].upload("events.jsonl", events_path.read_bytes()).run()
+    next(button for button in app.sidebar.button if button.label == "Run Audit").click().run()
+
+    visible = " ".join((item.value or "") for item in app.markdown)
+    assert not app.exception
+    assert app.session_state["view"] == "home"
+    assert "Invalid Dictionary Format" in visible
+    assert "valid 'events' map" in visible
+
+
 def test_malformed_json_does_not_crash(tmp_path):
     events_path = tmp_path / "events.jsonl"
     events_path.write_text(
@@ -273,7 +423,7 @@ def test_malformed_json_does_not_crash(tmp_path):
         + "\n"
     )
 
-    result = score(ROOT / "data" / "dictionary.yaml", events_path, tmp_path / "report.html")
+    result = score(FIXTURES / "dictionary.yaml", events_path, tmp_path / "report.html")
     malformed = [
         finding for finding in result["findings"] if finding["break_type"] == "malformed_payload"
     ]
@@ -320,7 +470,7 @@ def test_no_pii_in_llm_prompt(tmp_path, monkeypatch):
         + "\n"
     )
 
-    result = score(ROOT / "data" / "dictionary.yaml", events_path)
+    result = score(FIXTURES / "dictionary.yaml", events_path)
     assert any(finding["break_type"] == "Funnel Break" for finding in result["findings"])
     assert captured
     for prompt in captured:
@@ -378,7 +528,7 @@ def test_summary_uses_ollama_before_openai(monkeypatch):
 
 
 def test_concurrent_session_isolation():
-    dictionary = (ROOT / "data" / "dictionary.yaml").read_text()
+    dictionary = (FIXTURES / "dictionary.yaml").read_text()
 
     def audit(session_id: str, event_name: str, marker: str) -> dict:
         directory = Path(tempfile.mkdtemp(prefix=f"keel-session-{session_id}-"))

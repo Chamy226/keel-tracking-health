@@ -1,0 +1,50 @@
+{"event": "product_viewed", "properties": {"user_id": "user_01", "product_id": "sku_001"}}
+{"event": "add_to_cart", "properties": {"user_id": "user_02", "product_id": "sku_002", "quantity": 2}}
+{"event": "checkout_started", "properties": {"user_id": "user_03", "cart_value": 45}}
+{"event": "purchase_completed", "properties": {"user_id": "user_04", "total_amount": 22.5, "currency": "GBP"}}
+{"event": "user_signed_up", "properties": {"user_id": "user_05", "email": "redacted"}}
+{"event": "product_viewed", "properties": {"user_id": "user_06", "product_id": "sku_006"}}
+{"event": "add_to_cart", "properties": {"user_id": "user_07", "product_id": "sku_007", "quantity": 1}}
+{"event": "purchase_completed", "properties": {"user_id": "user_08", "total_amount": "149.00", "currency": "USD"}}
+{"event": "purchase_completed", "properties": {"user_id": "user_09", "total_amount": 27.5, "currency": "USD"}}
+{"event": "user_signed_up", "properties": {"user_id": "user_10", "email": "redacted"}}
+{"event": "product_viewed", "properties": {"user_id": "user_11", "product_id": "sku_011"}}
+{"event": "add_to_cart", "properties": {"user_id": "user_12", "product_id": "sku_012", "quantity": 3}}
+{"event": "checkout_started", "properties": {"user_id": "user_13", "cart_value": 65}}
+{"event": "purchase_completed", "properties": {"user_id": "user_14", "total_amount": 32.5, "currency": "EUR"}}
+{"event": "user_signed_up", "properties": {"user_id": "user_15", "email": "redacted"}}
+{"event": "user_signed_up", "properties": {"user_id": "user_16", "email": "lina.osei@gmail.com"}}
+{"event": "add_to_cart", "properties": {"user_id": "user_17", "product_id": "sku_005", "quantity": 2}}
+{"event": "checkout_started", "properties": {"user_id": "user_18", "cart_value": 35}}
+{"event": "purchase_completed", "properties": {"user_id": "user_19", "total_amount": 37.5, "currency": "THB"}}
+{"event": "user_signed_up", "properties": {"user_id": "user_20", "email": "redacted"}}
+{"event": "product_viewed", "properties": {"user_id": "user_21", "product_id": "sku_009"}}
+{"event": "add_to_cart", "properties": {"user_id": "user_22", "product_id": "sku_010", "quantity": 1}}
+{"event": "checkout_started", "properties": {"user_id": "user_23", "cart_value": 85}}
+{"event": "checkout_started", "properties": {"user_id": "user_24"}}
+{"event": "user_signed_up", "properties": {"user_id": "user_25", "email": "redacted"}}
+{"event": "product_viewed", "properties": {"user_id": "user_26", "product_id": "sku_002"}}
+{"event": "add_to_cart", "properties": {"user_id": "user_27", "product_id": "sku_003", "quantity": 3}}
+{"event": "checkout_started", "properties": {"user_id": "user_28", "cart_value": 55}}
+{"event": "purchase_completed", "properties": {"user_id": "user_29", "total_amount": 47.5, "currency": "USD"}}
+{"event": "user_signed_up", "properties": {"user_id": "user_30", "email": "redacted"}}
+{"event": "product_viewed", "properties": {"user_id": "user_31", "product_id": "sku_007"}}
+{"event": "add_to_cart", "properties": {"user_id": "user_32", "product_id": "sku_004", "quantity": 1, "color": "navy"}}
+{"event": "checkout_started", "properties": {"user_id": "user_33", "cart_value": 25}}
+{"event": "purchase_completed", "properties": {"user_id": "user_34", "total_amount": 52.5, "currency": "EUR"}}
+{"event": "user_signed_up", "properties": {"user_id": "user_35", "email": "redacted"}}
+{"event": "product_viewed", "properties": {"user_id": "user_36", "product_id": "sku_012"}}
+{"event": "add_to_cart", "properties": {"user_id": "user_37", "product_id": "sku_001", "quantity": 1}}
+{"event": "checkout_started", "properties": {"user_id": "user_38", "cart_value": 75}}
+{"event": "purchase_completed", "properties": {"user_id": "user_39", "total_amount": 57.5, "currency": "THB"}}
+{"event": "legacy_page_view", "properties": {"user_id": "user_40", "path": "/home"}}
+{"event": "product_viewed", "properties": {"user_id": "user_41", "product_id": "sku_005"}}
+{"event": "add_to_cart", "properties": {"user_id": "user_42", "product_id": "sku_006", "quantity": 3}}
+{"event": "checkout_started", "properties": {"user_id": "user_43", "cart_value": 45}}
+{"event": "purchase_completed", "properties": {"user_id": "user_44", "total_amount": 62.5, "currency": "GBP"}}
+{"event": "user_signed_up", "properties": {"user_id": "user_45", "email": "redacted"}}
+{"event": "product_viewed", "properties": {"user_id": "user_46", "product_id": "sku_010"}}
+{"event": "add_to_cart", "properties": {"user_id": "user_47", "product_id": "sku_011", "quantity": 2}}
+{"event": "checkout_started", "properties": {"user_id": "user_48", "cart_value": 95}}
+{"event": "purchase_completed", "properties": {"user_id": "user_49", "total_amount": 67.5, "currency": "USD"}}
+{"event": "user_signed_up", "properties": {"user_id": "user_50", "email": "redacted"}}
