@@ -75,3 +75,16 @@ class RunOutcome:
     event_count: int
     artifacts: dict = field(default_factory=dict)
     duration_ms: int | None = None
+
+
+@dataclass(frozen=True)
+class Finding:
+    """One detected break, typed at construction."""
+
+    event_id: int
+    event_name: str | None
+    break_type: str
+    property_name: str | None
+    detail: str
+    summary: str
+    fix_snippet: str = ""

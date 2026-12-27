@@ -7,6 +7,7 @@ import logging
 import os
 import tempfile
 import time
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import duckdb
@@ -14,6 +15,7 @@ import yaml
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from src.ai_summary import _safe_finding, generate_fix_snippet, generate_summary
+from src.contracts import Finding
 from src.taxonomy import BREAK_TYPES, POINTS_PER_BREAK, health_score_from_findings, health_score_to_band
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -222,27 +224,27 @@ def _blank_to_none(value):
     return value
 
 
-def describe(finding: dict) -> str:
-    event_id = finding["event_id"]
-    event_name = finding["event_name"]
-    property_name = finding["property_name"]
-    if finding["break_type"] == "unknown_event":
+def describe(finding: Finding) -> str:
+    event_id = finding.event_id
+    event_name = finding.event_name
+    property_name = finding.property_name
+    if finding.break_type == "unknown_event":
         return f"Line {event_id}: '{event_name}' is not in the dictionary."
-    if finding["break_type"] == "missing_property":
+    if finding.break_type == "missing_property":
         return (
             f"Line {event_id} {event_name}: missing required property '{property_name}'."
         )
-    if finding["break_type"] == "type_mismatch":
-        return f"Line {event_id} {event_name}: '{property_name}' {finding['detail']}."
-    if finding["break_type"] == "unexpected_property":
+    if finding.break_type == "type_mismatch":
+        return f"Line {event_id} {event_name}: '{property_name}' {finding.detail}."
+    if finding.break_type == "unexpected_property":
         return (
             f"Line {event_id} {event_name}: unexpected property '{property_name}'."
         )
-    if finding["break_type"] == "funnel_break":
+    if finding.break_type == "funnel_break":
         return f"Line {event_id} {event_name}: reached {event_name} without {property_name}."
-    if finding["break_type"] == "malformed_payload":
+    if finding.break_type == "malformed_payload":
         return f"Line {event_id}: malformed payload."
-    if finding.get("detail") == "value looks like a phone number":
+    if finding.detail == "value looks like a phone number":
         return f"Line {event_id} {event_name}: '{property_name}' contains a phone number."
     return f"Line {event_id} {event_name}: '{property_name}' contains an email address."
 
@@ -396,35 +398,37 @@ def score(
 
     findings = []
     for row in findings_frame.to_dict(orient="records"):
-        finding = {
-            "event_id": int(row["event_id"]),
-            "event_name": row["event_name"],
-            "break_type": row["break_type"],
-            "property_name": _blank_to_none(row["property_name"]),
-            "detail": row["detail"],
-        }
-        finding["summary"] = describe(finding)
-        finding["fix_snippet"] = ""
-        findings.append(finding)
+        finding = Finding(
+            event_id=int(row["event_id"]),
+            event_name=row["event_name"],
+            break_type=row["break_type"],
+            property_name=_blank_to_none(row["property_name"]),
+            detail=row["detail"],
+            summary="",
+        )
+        findings.append(replace(finding, summary=describe(finding)))
 
+    finding_dicts = [asdict(f) for f in findings]
     duration_ms = int((time.perf_counter() - started) * 1000)
     latest_audit_status = "skipped"
     if write_artifacts:
         latest_audit_status = _write_latest_audit(
             health_score,
             len(valid_rows) + len(dead_rows),
-            findings,
+            finding_dicts,
             output_dir=output_dir,
         )
     if summarize:
-        executive_summary = generate_summary(findings)
-        for finding in findings:
-            finding["fix_snippet"] = generate_fix_snippet(finding)
+        executive_summary = generate_summary(finding_dicts)
+        findings = [
+            replace(f, fix_snippet=generate_fix_snippet(asdict(f))) for f in findings
+        ]
+        finding_dicts = [asdict(f) for f in findings]
     else:
         executive_summary = ""
-    findings_frame["property_name"] = [finding["property_name"] for finding in findings]
-    findings_frame["summary"] = [finding["summary"] for finding in findings]
-    findings_frame["fix_snippet"] = [finding["fix_snippet"] for finding in findings]
+    findings_frame["property_name"] = [f.property_name for f in findings]
+    findings_frame["summary"] = [f.summary for f in findings]
+    findings_frame["fix_snippet"] = [f.fix_snippet for f in findings]
     read_model_status = "skipped"
     if write_artifacts:
         read_model_status = _persist_read_model(
@@ -438,7 +442,7 @@ def score(
     result = {
         "health_score": health_score,
         "indicator": health_score_to_band(health_score),
-        "findings": findings,
+        "findings": finding_dicts,
         "gold_findings": findings_frame,
         "executive_summary": executive_summary,
         "artifacts": {"latest_audit": latest_audit_status, "read_model": read_model_status},
@@ -610,7 +614,7 @@ def main() -> None:
     )
     print(f"health_score={result['health_score']} indicator={result['indicator']}")
     for finding in result["findings"]:
-        print(finding["summary"])
+        print(finding.get("summary"))
 
 
 if __name__ == "__main__":
