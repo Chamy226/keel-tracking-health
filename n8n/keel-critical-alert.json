@@ -28,7 +28,7 @@
       ],
       "parameters": {
         "language": "javaScript",
-        "jsCode": "const raw = $input.first().json;\nconst body = raw.body && typeof raw.body === \"object\" ? raw.body : raw;\nconst findings = Array.isArray(body.findings) ? body.findings : [];\nconst healthScore = Number(body.health_score);\nconst piiDetected = findings.some((finding) => {\n  const kind = String(finding?.break_type || \"\").toLowerCase();\n  return kind === \"pii\" || kind === \"pii_detected\";\n});\nconst score = Number.isFinite(healthScore) ? healthScore : null;\nreturn [{\n  json: {\n    health_score: score,\n    pii_detected: piiDetected,\n    telegram_text: `\ud83d\udea8 CRITICAL: Health score dropped to ${score ?? \"unknown\"}. PII leak detected or severe schema break.`,\n  },\n}];\n"
+        "jsCode": "const raw = $input.first().json;\nconst body = raw.body && typeof raw.body === \"object\" ? raw.body : raw;\nconst findings = Array.isArray(body.findings) ? body.findings : [];\nconst healthScore = Number(body.health_score);\nconst piiDetected = findings.some((finding) => {\n  const kind = String(finding?.break_type || \"\").toLowerCase();\n  return kind === \"pii\";\n});\nconst score = Number.isFinite(healthScore) ? healthScore : null;\nconst reasons = [];\nif (piiDetected) reasons.push(\"PII-shaped values detected\");\nif (score !== null && score < 50) reasons.push(`health score ${score} is below 50`);\nreturn [{\n  json: {\n    health_score: score,\n    pii_detected: piiDetected,\n    telegram_text: `🚨 CRITICAL: ${reasons.join(\" + \") || \"alert threshold triggered\"}. Review the latest Keel audit.`,\n  },\n}];\n"
       }
     },
     {
