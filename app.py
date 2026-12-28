@@ -122,6 +122,10 @@ def _plural(count: int, singular: str, plural: str) -> str:
     return f"{count} {noun}"
 
 
+def _demo_available() -> bool:
+    return service.demo_available()
+
+
 def _gauge_state(score: int) -> tuple[str, str, str]:
     band = health_score_to_band(score)
     if band == "red":
@@ -351,7 +355,17 @@ def render_sidebar() -> tuple:
                 st.session_state.output_dir_setting = os.environ.get("OUTPUT_DIR", "")
             st.text_input("OUTPUT_DIR", key="output_dir_setting")
             run_profile = st.button("Profile without a dictionary", width="stretch")
-            run_demo = st.button("Run the 10,000-event demo", width="stretch")
+            demo_available = _demo_available()
+            run_demo = st.button(
+                "Run the 10,000-event demo",
+                width="stretch",
+                disabled=not demo_available,
+            )
+            if not demo_available:
+                st.caption(
+                    "Demo data is not generated in this deployment. "
+                    "Run generate_massive_demo.py to enable it."
+                )
         st.markdown(
             '<p class="legal"><a href="https://github.com/Chamy226/keel-tracking-health/blob/main/PRIVACY.md">Privacy</a>'
             ' · <a href="https://github.com/Chamy226/keel-tracking-health/blob/main/TERMS.md">Terms</a></p>',
@@ -440,7 +454,9 @@ def render_results() -> None:
         result["health_score"],
         result.get("executive_summary") or "",
         result.get("findings") or [],
-        mode=result.get("mode") or "audit",
+        mode="profile"
+        if st.session_state.get("audit_source") == "profile"
+        else "audit",
     )
     artifacts = result.get("artifacts") or {}
     if artifacts.get("latest_audit") == "failed":

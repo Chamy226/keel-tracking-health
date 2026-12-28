@@ -110,8 +110,19 @@ def run_profile(
         shutil.rmtree(temp_dir, ignore_errors=True)
 
 
+def demo_available() -> bool:
+    """True when the generated 10,000-event demo batch exists on disk."""
+    return (ROOT / "data" / "massive_dictionary.yaml").exists() and (
+        ROOT / "data" / "massive_events.jsonl"
+    ).exists()
+
+
 def run_demo(*, session_id: str = "local", output_dir: Path | None = None) -> RunOutcome:
     """Score the generated 10,000-event demo batch. Requires data/ to exist."""
+    if not demo_available():
+        raise FileNotFoundError(
+            "Demo data is not generated in this deployment. Run generate_massive_demo.py."
+        )
     temp_dir = Path(tempfile.mkdtemp(prefix=f"keel-session-{session_id}-"))
     try:
         dictionary_path = ROOT / "data" / "massive_dictionary.yaml"
