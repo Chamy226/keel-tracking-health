@@ -41,7 +41,7 @@ def run_quality(
                 "event_name": finding.get("event_name"),
                 "property_name": finding.get("property_name"),
                 "break_type": break_type,
-                "label": metadata.get("label", break_type),
+                "label": metadata.label if metadata else break_type,
                 "severity": metadata.get("severity", "warning"),
                 "tip": metadata.get("tip", ""),
                 "summary": finding.get("summary"),

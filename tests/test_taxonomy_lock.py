@@ -24,13 +24,13 @@ def test_health_score_to_band_boundaries():
 
 
 def test_duplicate_rows_badge_class_is_not_type():
-    assert BREAK_TYPES["duplicate_rows"]["badge_class"] == "duplicate"
+    assert BREAK_TYPES["duplicate_rows"].badge_class == "duplicate"
 
 
 def test_missing_values_and_duplicate_rows_have_styles():
     """The report template must define CSS for these badge classes."""
-    assert BREAK_TYPES["missing_values"]["badge_class"] == "missing"
-    assert BREAK_TYPES["duplicate_rows"]["badge_class"] == "duplicate"
+    assert BREAK_TYPES["missing_values"].badge_class == "missing"
+    assert BREAK_TYPES["duplicate_rows"].badge_class == "duplicate"
 
 
 def test_report_template_uses_central_band():

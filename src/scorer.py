@@ -592,11 +592,11 @@ def _write_report(result: dict, report_path: Path) -> None:
         findings=result["findings"],
         executive_summary=result["executive_summary"],
         badge_labels={
-            break_type: metadata["label"]
+            break_type: metadata.label
             for break_type, metadata in BREAK_TYPES.items()
         },
         badge_classes={
-            break_type: metadata["badge_class"]
+            break_type: metadata.badge_class
             for break_type, metadata in BREAK_TYPES.items()
         },
         points_per_break=POINTS_PER_BREAK,

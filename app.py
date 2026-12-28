@@ -29,7 +29,7 @@ MASSIVE_DICTIONARY = DATA_DIR / "massive_dictionary.yaml"
 MASSIVE_EVENTS = DATA_DIR / "massive_events.jsonl"
 
 BADGES = {
-    break_type: (metadata["label"], metadata["badge_class"])
+    break_type: (metadata.label, metadata.badge_class)
     for break_type, metadata in BREAK_TYPES.items()
 }
 

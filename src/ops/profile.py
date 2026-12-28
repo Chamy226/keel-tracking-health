@@ -25,7 +25,7 @@ def profile_data(
         table_data.append(
             {
                 "break_type": break_type,
-                "label": metadata.get("label", break_type),
+                "label": metadata.label if metadata else break_type,
                 "severity": metadata.get("severity", "warning"),
                 "tip": metadata.get("tip", ""),
                 "detail": finding.get("detail"),
