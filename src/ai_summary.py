@@ -8,9 +8,8 @@ from pathlib import Path
 
 import openai
 import requests
-import streamlit as st
-from dotenv import load_dotenv
-from streamlit.errors import StreamlitSecretNotFoundError
+
+from src.config import has_api_key, read_api_key
 
 FALLBACK = "AI summary unavailable."
 FIX_FALLBACK = "// AI-generated fix unavailable."
@@ -33,26 +32,6 @@ def _safe_finding(finding: dict) -> dict:
     if isinstance(property_name, str) and property_name.lower() in SENSITIVE_PROPERTY_NAMES:
         safe["property_name"] = "identifier"
     return safe
-
-
-def read_api_key() -> str | None:
-    """Prefer Streamlit secrets, then the environment or a local .env file."""
-    load_dotenv(ROOT / ".env")
-    api_key = None
-    try:
-        if "OPENAI_API_KEY" in st.secrets:
-            api_key = st.secrets["OPENAI_API_KEY"]
-        else:
-            api_key = os.getenv("OPENAI_API_KEY")
-    except (StreamlitSecretNotFoundError, FileNotFoundError):
-        api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key or api_key == "my_key_here":
-        return None
-    return str(api_key)
-
-
-def has_api_key() -> bool:
-    return read_api_key() is not None
 
 
 def _ollama_base_url() -> str:

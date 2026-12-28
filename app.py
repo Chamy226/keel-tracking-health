@@ -19,6 +19,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from src import service
+from src import config
 from src.scorer import load_dictionary
 from src.service import IngestError
 from src.taxonomy import BREAK_TYPES, health_score_to_band
