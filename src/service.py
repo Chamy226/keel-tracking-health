@@ -74,6 +74,7 @@ def run_audit(
     session_id: str = "local",
     output_dir: Path | None = None,
     webhook_url: str | None = None,
+    webhook_secret: str | None = None,
 ) -> RunOutcome:
     """Score one uploaded batch from a private directory, then delete it."""
     temp_dir = Path(tempfile.mkdtemp(prefix=f"keel-session-{session_id}-"))
@@ -88,7 +89,7 @@ def run_audit(
             output_dir=output_dir,
         )
         outcome = _outcome("audit", result, report_path, events_path)
-        fire_audit_webhook(outcome, webhook_url)
+        fire_audit_webhook(outcome, webhook_url, secret=webhook_secret)
         return outcome
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)

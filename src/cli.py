@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import click
@@ -17,13 +18,18 @@ def cli():
 @cli.command()
 @click.argument("dictionary", type=click.Path(exists=True, path_type=Path))
 @click.argument("events", type=click.Path(exists=True, path_type=Path))
-def audit(dictionary: Path, events: Path):
+@click.option("--webhook-url", default=None, help="Webhook to notify after the audit.")
+def audit(dictionary: Path, events: Path, webhook_url: str | None):
     """Run an audit against a dictionary and events file."""
+    url = webhook_url or os.getenv("KEEL_WEBHOOK_URL")
+    secret = os.getenv("KEEL_WEBHOOK_SECRET")
     try:
         outcome = service.run_audit(
             dictionary.read_bytes(),
             events.read_bytes(),
             events.name,
+            webhook_url=url,
+            webhook_secret=secret,
         )
         click.echo(f"Health Score: {outcome.result['health_score']}/100")
         click.echo(f"Findings: {len(outcome.result['findings'])}")
