@@ -132,7 +132,8 @@ WITH step_events AS (
         b.event_id,
         b.event_name,
         f.step_index,
-        json_extract_string(b.properties_json, '$.user_id') AS user_id
+        json_extract_string(b.properties_json, '$.user_id') AS user_id,
+        COALESCE(b.occurred_at, b.ingested_at) AS event_time
     FROM bronze_events b
     JOIN funnel_steps f ON b.event_name = f.event_name
     WHERE b.event_name IS NOT NULL
@@ -144,30 +145,37 @@ first_hit AS (
         user_id,
         step_index,
         event_name,
+        MIN(event_time) AS first_time,
         MIN(event_id) AS event_id
     FROM step_events
     GROUP BY user_id, step_index, event_name
 ),
-with_previous AS (
+breaks AS (
     SELECT
-        user_id,
-        step_index,
-        event_name,
-        event_id,
-        LAG(step_index) OVER (PARTITION BY user_id ORDER BY step_index) AS previous_step_seen
-    FROM first_hit
+        curr.user_id,
+        curr.step_index,
+        curr.event_name,
+        curr.event_id,
+        curr.first_time AS first_time,
+        prev.first_time AS prev_time,
+        curr.step_index - 1 AS expected_prev_step
+    FROM first_hit curr
+    LEFT JOIN first_hit prev
+        ON curr.user_id = prev.user_id
+       AND prev.step_index = curr.step_index - 1
+    WHERE curr.step_index > 1
 )
 SELECT
-    w.event_id,
-    w.event_name,
+    b.event_id,
+    b.event_name,
     'funnel_break' AS break_type,
-    prev.event_name AS property_name,
-    'reached ' || w.event_name || ' without ' || prev.event_name AS detail
-FROM with_previous w
-JOIN funnel_steps prev ON prev.step_index = w.step_index - 1
-WHERE w.step_index > 1
-  AND (w.previous_step_seen IS NULL OR w.previous_step_seen <> w.step_index - 1)
-ORDER BY w.event_id
+    f_prev.event_name AS property_name,
+    'reached ' || b.event_name || ' without ' || f_prev.event_name AS detail
+FROM breaks b
+JOIN funnel_steps f_prev ON f_prev.step_index = b.expected_prev_step
+WHERE b.prev_time IS NULL
+   OR b.first_time < b.prev_time
+ORDER BY b.event_id
 """
 
 

@@ -564,3 +564,28 @@ def test_concurrent_session_isolation():
     assert "beta_session_event" not in alpha_result["event_names"]
     assert "beta_session_event" in beta_result["event_names"]
     assert "alpha_session_event" not in beta_result["event_names"]
+
+
+def test_funnel_break_detects_steps_out_of_time_order(tmp_path):
+    events_path = tmp_path / "events.jsonl"
+    events_path.write_text(
+        "\n".join(
+            [
+                '{"event": "checkout_started", "properties": {"user_id": "chronological", "occurred_at": "2026-01-01T10:00:00Z"}}',
+                '{"event": "purchase", "properties": {"user_id": "chronological", "amount": 20, "currency": "USD", "occurred_at": "2026-01-01T09:00:00Z"}}',
+            ]
+        )
+        + "\n"
+    )
+
+    result = score(
+        FIXTURES / "dictionary.yaml",
+        events_path,
+        tmp_path / "report.html",
+    )
+
+    assert any(
+        finding["break_type"] == "funnel_break"
+        and finding["event_name"] == "purchase"
+        for finding in result["findings"]
+    )
