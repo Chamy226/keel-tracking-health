@@ -9,7 +9,8 @@ from pathlib import Path
 import openai
 import requests
 
-from src.config import has_api_key, read_api_key
+from src import config
+from src.config import AI_ENABLED, has_api_key, read_api_key
 
 FALLBACK = "AI summary unavailable."
 FIX_FALLBACK = "// AI-generated fix unavailable."
@@ -80,7 +81,7 @@ def generate_summary(findings: list) -> str:
     local_summary = _summary_from_ollama(prompt)
     if local_summary:
         return local_summary
-    if not has_api_key():
+    if not has_api_key() or not config.AI_ENABLED:
         return FALLBACK
     try:
         response = openai.chat.completions.create(
@@ -157,7 +158,7 @@ def generate_fix_snippet(finding: dict) -> str:
         snippet = _strip_fence(local_summary) or _local_fix(
             finding.get("event_name"), finding.get("break_type"), finding.get("property_name")
         )
-    elif has_api_key():
+    elif has_api_key() and config.AI_ENABLED:
         try:
             response = openai.chat.completions.create(
                 model="gpt-4o-mini",

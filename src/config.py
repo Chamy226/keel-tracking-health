@@ -30,3 +30,6 @@ def read_api_key() -> str | None:
 
 def has_api_key() -> bool:
     return read_api_key() is not None
+
+
+AI_ENABLED: bool = False
