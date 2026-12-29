@@ -42,8 +42,8 @@ def run_quality(
                 "property_name": finding.get("property_name"),
                 "break_type": break_type,
                 "label": metadata.label if metadata else break_type,
-                "severity": metadata.get("severity", "warning"),
-                "tip": metadata.get("tip", ""),
+                "severity": metadata.severity if metadata else "warning",
+                "tip": metadata.tip if metadata else "",
                 "summary": finding.get("summary"),
             }
         )
@@ -52,7 +52,7 @@ def run_quality(
     critical_count = sum(
         count
         for break_type, count in counts_by_type.items()
-        if BREAK_TYPES.get(break_type, {}).get("severity") == "critical"
+        if (BREAK_TYPES[break_type].severity if break_type in BREAK_TYPES else "warning") == "critical"
     )
     if critical_count:
         status = "error"

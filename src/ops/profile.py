@@ -26,8 +26,8 @@ def profile_data(
             {
                 "break_type": break_type,
                 "label": metadata.label if metadata else break_type,
-                "severity": metadata.get("severity", "warning"),
-                "tip": metadata.get("tip", ""),
+                "severity": metadata.severity if metadata else "warning",
+                "tip": metadata.tip if metadata else "",
                 "detail": finding.get("detail"),
                 "missing_count": finding.get("missing_count"),
                 "unique_count": finding.get("unique_count"),
