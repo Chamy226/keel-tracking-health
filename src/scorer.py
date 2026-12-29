@@ -17,7 +17,13 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from src.ai_summary import generate_fix_snippet, generate_summary
 from src.contracts import Finding
 from src.egress import public_finding
-from src.taxonomy import BREAK_TYPES, POINTS_PER_BREAK, health_score_from_findings, health_score_to_band
+from src.taxonomy import (
+    BREAK_TYPES,
+    POINTS_PER_BREAK,
+    TAXONOMY_VERSION,
+    health_score_from_findings,
+    health_score_to_band,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 logger = logging.getLogger(__name__)
@@ -276,6 +282,8 @@ def score(
     write_artifacts: bool = True,
     summarize: bool = True,
     output_dir: Path | None = None,
+    run_id: str | None = None,
+    input_hash: str | None = None,
 ) -> dict:
     started = time.perf_counter()
     dictionary_path, events_path = _resolve_inputs(dictionary_path, events_path)
@@ -446,6 +454,8 @@ def score(
             duration_ms=duration_ms,
             total_events=len(valid_rows) + len(dead_rows),
             findings_count=len(findings),
+            run_id=run_id,
+            input_hash=input_hash,
         )
     connection.close()
     result = {
@@ -456,6 +466,9 @@ def score(
         "executive_summary": executive_summary,
         "artifacts": {"latest_audit": latest_audit_status, "read_model": read_model_status},
         "duration_ms": duration_ms,
+        "run_id": run_id,
+        "input_hash": input_hash,
+        "taxonomy_version": TAXONOMY_VERSION,
     }
 
     if report_path is not None:
@@ -525,6 +538,8 @@ def _persist_read_model(
     duration_ms: int | None = None,
     total_events: int | None = None,
     findings_count: int | None = None,
+    run_id: str | None = None,
+    input_hash: str | None = None,
 ) -> str:
     """Write the dictionary and finding counts for the MCP server.
 
@@ -558,17 +573,37 @@ def _persist_read_model(
                 audited_at TIMESTAMPTZ,
                 duration_ms BIGINT,
                 total_events INTEGER,
-                findings_count INTEGER
+                findings_count INTEGER,
+                run_id VARCHAR,
+                input_hash VARCHAR,
+                taxonomy_version VARCHAR
             )
             """
         )
         connection.execute(
             """
             INSERT INTO keel_read_model.audit_meta
-                (health_score, audited_at, duration_ms, total_events, findings_count)
-            VALUES (?, CURRENT_TIMESTAMP, ?, ?, ?)
+                (
+                    health_score,
+                    audited_at,
+                    duration_ms,
+                    total_events,
+                    findings_count,
+                    run_id,
+                    input_hash,
+                    taxonomy_version
+                )
+            VALUES (?, CURRENT_TIMESTAMP, ?, ?, ?, ?, ?, ?)
             """,
-            [health_score, duration_ms, total_events, findings_count],
+            [
+                health_score,
+                duration_ms,
+                total_events,
+                findings_count,
+                run_id,
+                input_hash,
+                TAXONOMY_VERSION,
+            ],
         )
         connection.execute("DETACH keel_read_model")
         return "written"

@@ -31,7 +31,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from src.scorer import load_dictionary, score
-from src.taxonomy import health_score_from_findings
+from src.taxonomy import TAXONOMY_VERSION, health_score_from_findings
 
 DEFAULT_DB = ROOT / "data" / "keel.duckdb"
 EVENT_NAME = re.compile(r"[A-Za-z0-9_.:-]{1,80}")
@@ -95,21 +95,36 @@ def _memory_read_model() -> duckdb.DuckDBPyConnection:
             audited_at TIMESTAMPTZ,
             duration_ms BIGINT,
             total_events INTEGER,
-            findings_count INTEGER
+            findings_count INTEGER,
+            run_id VARCHAR,
+            input_hash VARCHAR,
+            taxonomy_version VARCHAR
         )
         """
     )
     connection.execute(
         """
         INSERT INTO audit_meta
-            (health_score, audited_at, duration_ms, total_events, findings_count)
-        VALUES (?, CURRENT_TIMESTAMP, ?, ?, ?)
+            (
+                health_score,
+                audited_at,
+                duration_ms,
+                total_events,
+                findings_count,
+                run_id,
+                input_hash,
+                taxonomy_version
+            )
+        VALUES (?, CURRENT_TIMESTAMP, ?, ?, ?, ?, ?, ?)
         """,
         [
             int(result["health_score"]),
             result.get("duration_ms"),
             None,
             len(result["findings"]),
+            result.get("run_id"),
+            result.get("input_hash"),
+            TAXONOMY_VERSION,
         ],
     )
     return connection

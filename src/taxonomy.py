@@ -82,6 +82,7 @@ BREAK_TYPES: dict[str, BreakType] = {
 }
 
 POINTS_PER_BREAK = 10
+TAXONOMY_VERSION = "1.0.0"
 
 
 def health_score_from_findings(findings_count: int) -> int:

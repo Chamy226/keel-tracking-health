@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import html
 import shutil
 import tempfile
+import uuid
 from pathlib import Path
 
 from src.contracts import RunOutcome
@@ -63,6 +65,8 @@ def _outcome(mode: str, result: dict, report_path: Path, events_path: Path) -> R
         event_count=_count_lines(events_path),
         artifacts=result.get("artifacts") or {},
         duration_ms=result.get("duration_ms"),
+        run_id=result.get("run_id") or "",
+        input_hash=result.get("input_hash") or "",
     )
 
 
@@ -78,6 +82,10 @@ def run_audit(
 ) -> RunOutcome:
     """Score one uploaded batch from a private directory, then delete it."""
     temp_dir = Path(tempfile.mkdtemp(prefix=f"keel-session-{session_id}-"))
+    run_id = uuid.uuid4().hex
+    input_hash = hashlib.sha256(
+        dictionary_bytes + b"\x00" + events_bytes
+    ).hexdigest()
     try:
         (temp_dir / "dictionary.yaml").write_bytes(dictionary_bytes)
         events_path = _prepare_events_file(temp_dir, events_bytes, events_name)
@@ -87,6 +95,8 @@ def run_audit(
             report_path=report_path,
             tenant_id=session_id,
             output_dir=output_dir,
+            run_id=run_id,
+            input_hash=input_hash,
         )
         outcome = _outcome("audit", result, report_path, events_path)
         fire_audit_webhook(outcome, webhook_url, secret=webhook_secret)
@@ -100,6 +110,8 @@ def run_profile(
 ) -> RunOutcome:
     """Profile one uploaded table from a private directory, then delete it."""
     temp_dir = Path(tempfile.mkdtemp(prefix=f"keel-session-{session_id}-"))
+    run_id = uuid.uuid4().hex
+    input_hash = hashlib.sha256(events_bytes).hexdigest()
     try:
         extension = Path(events_name).suffix.lower() or ".csv"
         raw_path = temp_dir / f"upload{extension}"
@@ -110,6 +122,8 @@ def run_profile(
             result=profile,
             report_html=_profile_report_html(profile),
             event_count=int(profile["row_count"]),
+            run_id=run_id,
+            input_hash=input_hash,
         )
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
@@ -128,6 +142,12 @@ def run_demo(*, session_id: str = "local", output_dir: Path | None = None) -> Ru
         raise FileNotFoundError(
             "Demo data is not generated in this deployment. Run generate_massive_demo.py."
         )
+    run_id = uuid.uuid4().hex
+    input_hash = hashlib.sha256(
+        (ROOT / "data" / "massive_dictionary.yaml").read_bytes()
+        + b"\x00"
+        + (ROOT / "data" / "massive_events.jsonl").read_bytes()
+    ).hexdigest()
     temp_dir = Path(tempfile.mkdtemp(prefix=f"keel-session-{session_id}-"))
     try:
         dictionary_path = ROOT / "data" / "massive_dictionary.yaml"
@@ -139,6 +159,8 @@ def run_demo(*, session_id: str = "local", output_dir: Path | None = None) -> Ru
             report_path,
             tenant_id=session_id,
             output_dir=output_dir,
+            run_id=run_id,
+            input_hash=input_hash,
         )
         return _outcome("audit", result, report_path, events_path)
     finally:

@@ -75,6 +75,8 @@ class RunOutcome:
     event_count: int
     artifacts: dict = field(default_factory=dict)
     duration_ms: int | None = None
+    run_id: str = ""
+    input_hash: str = ""
 
 
 @dataclass(frozen=True)

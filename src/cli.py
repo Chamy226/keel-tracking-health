@@ -34,6 +34,7 @@ def audit(dictionary: Path, events: Path, webhook_url: str | None):
         click.echo(f"Health Score: {outcome.result['health_score']}/100")
         click.echo(f"Findings: {len(outcome.result['findings'])}")
         click.echo(f"Duration: {outcome.duration_ms}ms")
+        click.echo(f"Run: {outcome.run_id}")
     except Exception as exc:
         click.echo(f"Error: {exc}", err=True)
         raise SystemExit(1)
