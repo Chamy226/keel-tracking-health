@@ -11,6 +11,7 @@ from src.contracts import RunOutcome
 from src.ingest import normalize_to_jsonl
 from src.profiler import profile_dataset
 from src.scorer import score
+from src.webhooks import fire_audit_webhook
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -72,6 +73,7 @@ def run_audit(
     *,
     session_id: str = "local",
     output_dir: Path | None = None,
+    webhook_url: str | None = None,
 ) -> RunOutcome:
     """Score one uploaded batch from a private directory, then delete it."""
     temp_dir = Path(tempfile.mkdtemp(prefix=f"keel-session-{session_id}-"))
@@ -85,7 +87,9 @@ def run_audit(
             tenant_id=session_id,
             output_dir=output_dir,
         )
-        return _outcome("audit", result, report_path, events_path)
+        outcome = _outcome("audit", result, report_path, events_path)
+        fire_audit_webhook(outcome, webhook_url)
+        return outcome
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
 

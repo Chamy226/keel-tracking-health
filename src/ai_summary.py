@@ -11,28 +11,13 @@ import requests
 
 from src import config
 from src.config import AI_ENABLED, has_api_key, read_api_key
+from src.egress import SAFE_FIELDS, safe_finding as _safe_finding
 
 FALLBACK = "AI summary unavailable."
 FIX_FALLBACK = "// AI-generated fix unavailable."
-SAFE_FIELDS = ("event_name", "break_type", "property_name")
-SENSITIVE_PROPERTY_NAMES = {"email", "phone", "name", "user_id"}
 ROOT = Path(__file__).resolve().parents[1]
 _FIX_CACHE: dict[str, str] = {}
 logger = logging.getLogger(__name__)
-
-
-def _safe_finding(finding: dict) -> dict:
-    """Fields that may leave the machine. Values, emails, and user ids stay behind."""
-    safe = {}
-    for key in SAFE_FIELDS:
-        value = finding.get(key)
-        if isinstance(value, str) and "@" in value:
-            value = None
-        safe[key] = value
-    property_name = safe.get("property_name")
-    if isinstance(property_name, str) and property_name.lower() in SENSITIVE_PROPERTY_NAMES:
-        safe["property_name"] = "identifier"
-    return safe
 
 
 def _ollama_base_url() -> str:

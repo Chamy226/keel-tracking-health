@@ -14,8 +14,9 @@ import duckdb
 import yaml
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from src.ai_summary import _safe_finding, generate_fix_snippet, generate_summary
+from src.ai_summary import generate_fix_snippet, generate_summary
 from src.contracts import Finding
+from src.egress import public_finding
 from src.taxonomy import BREAK_TYPES, POINTS_PER_BREAK, health_score_from_findings, health_score_to_band
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -475,12 +476,8 @@ def _audit_output_dir() -> Path | None:
 
 
 def _public_finding(finding: dict) -> dict:
-    """Same allowlist as the model prompt. A value containing @ is dropped."""
-    safe = _safe_finding(finding)
-    for key, value in safe.items():
-        if isinstance(value, str) and "@" in value:
-            safe[key] = None
-    return safe
+    """Delegates to the single egress boundary."""
+    return public_finding(finding)
 
 
 def _write_latest_audit(
