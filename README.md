@@ -1,5 +1,38 @@
 # Keel
 
+Score product-analytics events against an event dictionary before a dashboard trusts them.
+
+![Keel overview](docs/overview.svg)
+
+## Problem
+
+A broken event looks normal until a funnel or a privacy review depends on it.
+
+## Method
+
+Load a dictionary and an event batch into DuckDB, record breaks, and compute a health score.
+
+## Result
+
+The local app shows the score, the findings, and a downloadable report.
+
+| Metric | Value |
+| --- | --- |
+| Score range | 0 to 100 |
+| Cost per finding | 10 points |
+| Live demo | https://keel-tracking-health-vlj2ksuusvntzcsvust84p.streamlit.app |
+
+Stack: Python, DuckDB, Streamlit, Docker.
+
+```bash
+pip install -r requirements.txt
+streamlit run app.py
+```
+
+License: MIT.
+
+---
+
 Keel is a tracking-health auditor. It checks product-analytics events against a versioned event dictionary and scores the batch before those events are trusted in a dashboard.
 
 ## What is Keel?
@@ -197,3 +230,16 @@ The workflow JSON files are mounted at `/files/workflows` inside n8n. Import the
 The Telegram nodes still need a Telegram credential in the n8n UI. `TELEGRAM_CHAT_ID` and `TELEGRAM_BOT_TOKEN` are passed into the container for that setup.
 
 `KEEL_AUDIT_URL` is currently unused. The Streamlit process does not serve an HTTP API. The n8n daily workflow reads `latest_audit.json` from the read-only volume instead of querying a live DuckDB database or `KEEL_AUDIT_URL`.
+
+## Architecture
+
+Keel is built on a strict separation of concerns to keep the core UI-free and the data locally contained:
+
+- **`app.py` (Presentation):** A thin Streamlit shell handling widgets, session state, and view routing.
+- **`src/service.py` (Orchestration):** The single entry point for audit, profile, and demo runs. It owns temp-dir lifecycles and delegates to the scorer.
+- **`src/scorer.py` (Core Logic):** The DuckDB pipeline that scores events against a dictionary.
+- **`src/contracts.py` (Boundaries):** Typed dataclasses (`RunOutcome`, `Finding`) that define the shape of data moving between layers.
+- **`src/egress.py` (Sanitization):** A single, shared allowlist boundary ensuring PII and raw property values never leave the machine unfiltered.
+- **`src/webhooks.py` (Delivery):** Non-blocking, resilient webhook triggers with content-derived idempotency keys and HMAC signatures.
+
+The core (`src/`) is strictly UI-free. The CLI (`src/cli.py`) and the webhooks consume the service layer directly.
